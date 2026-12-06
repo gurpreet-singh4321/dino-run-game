@@ -1,7 +1,7 @@
 import '../../game/desert_journey.dart';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flame/components.dart';
 import '../../game/dino_game.dart';
 import '../../game/game_state.dart';
@@ -215,7 +215,8 @@ class Hud extends PositionComponent with HasGameReference<DinoGame> {
     final score = game.score.toInt();
     final highScore = game.coinManager.highScore;
     final coins = game.coinManager.runCoins;
-    final rightX = game.size.x - 20.0;
+    final leftX = 14.0 + game.safeLeftInset;
+    final rightX = game.size.x - 20.0 - game.safeRightInset;
 
     // 1. Plain Font Score & High Score (top-right, NO card background)
     if (score != _lastScore) {
@@ -264,7 +265,7 @@ class Hud extends PositionComponent with HasGameReference<DinoGame> {
     );
 
     // 2. Plain Font Coins Count (top-left, NO card background)
-    final coinCenter = const Offset(26, 27);
+    final coinCenter = Offset(leftX + 12, 27);
     final coinScale = _coinPulseTimer > 0
         ? 1.0 +
               0.25 *
@@ -285,7 +286,7 @@ class Hud extends PositionComponent with HasGameReference<DinoGame> {
     }
     CoinArt.draw(
       canvas,
-      const Rect.fromLTWH(14, 15, 24, 24),
+      Rect.fromLTWH(leftX, 15, 24, 24),
     );
     canvas.restore();
 
@@ -295,11 +296,11 @@ class Hud extends PositionComponent with HasGameReference<DinoGame> {
     }
     canvas.save();
     if (coinScale != 1.0) {
-      canvas.translate(55, 27);
+      canvas.translate(leftX + 41, 27);
       canvas.scale(coinScale, coinScale);
-      canvas.translate(-55, -27);
+      canvas.translate(-(leftX + 41), -27);
     }
-    _coinPaint.render(canvas, _cachedCoinsStr, Vector2(45, 16));
+    _coinPaint.render(canvas, _cachedCoinsStr, Vector2(leftX + 31, 16));
     canvas.restore();
 
     // 3. Lives (under coins)
@@ -308,7 +309,7 @@ class Hud extends PositionComponent with HasGameReference<DinoGame> {
       final color = i < lives
           ? GameColors.uiRed
           : const Color(0x669E9E9E);
-      _drawHeart(canvas, Offset(26.0 + i * 22.0, 52.0), 8.0, color);
+      _drawHeart(canvas, Offset(leftX + 12.0 + i * 22.0, 52.0), 8.0, color);
     }
 
     // Aligned with the 3 heart columns directly below: 3 yellow medallions with a car icon per remaining hit.
@@ -316,7 +317,7 @@ class Hud extends PositionComponent with HasGameReference<DinoGame> {
       for (var i = 0; i < 3; i++) {
         _drawCartToken(
           canvas,
-          Offset(26.0 + i * 22.0, 74.0),
+          Offset(leftX + 12.0 + i * 22.0, 74.0),
           active: i < game.player.cart.charges,
         );
       }

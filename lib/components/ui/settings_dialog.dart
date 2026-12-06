@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../managers/audio_manager.dart';
 import '../../managers/settings_manager.dart';
 import 'adventure_panels.dart';

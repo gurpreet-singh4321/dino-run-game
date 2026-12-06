@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flame/components.dart';
 import '../../game/dino_game.dart';
 
@@ -15,6 +15,8 @@ class ComboDisplay extends PositionComponent with HasGameReference<DinoGame> {
   bool _isBreaking = false;
   double _breakTimer = 0.0;
   static const double _breakDuration = 0.35; // 350 ms break flash
+
+  static final Map<int, TextPaint> _textPaintCache = {};
 
   @override
   Future<void> onLoad() async {
@@ -36,6 +38,58 @@ class ComboDisplay extends PositionComponent with HasGameReference<DinoGame> {
     } else {
       return const Color(0xFFFF1744);
     }
+  }
+
+  static int _tierFor(int combo) {
+    if (combo < 5) return 0;
+    if (combo < 10) return 1;
+    if (combo < 20) return 2;
+    return 3;
+  }
+
+  static TextPaint _cachedPaint({
+    required int tier,
+    required double alpha,
+    double fontSize = 22.0,
+    bool breaking = false,
+  }) {
+    final alphaBucket = (alpha * 10).round().clamp(0, 10);
+    final sizeBucket = breaking ? 20 : fontSize.round().clamp(20, 46);
+    final key = (breaking ? 1 << 20 : tier << 12) | (sizeBucket << 5) | alphaBucket;
+    return _textPaintCache.putIfAbsent(key, () {
+      final a = (alphaBucket / 10.0).clamp(0.05, 1.0);
+      final color = breaking
+          ? const Color(0xFF9E9E9E)
+          : (tier == 0
+                ? const Color(0xFFFFFFFF)
+                : tier == 1
+                ? const Color(0xFFFFD700)
+                : tier == 2
+                ? const Color(0xFFFF9100)
+                : const Color(0xFFFF1744));
+      return TextPaint(
+        style: TextStyle(
+          fontFamily: 'Fredoka',
+          color: color.withValues(alpha: a),
+          fontSize: sizeBucket.toDouble(),
+          fontWeight: FontWeight.w900,
+          letterSpacing: breaking ? 1.2 : 1.0,
+          shadows: [
+            Shadow(
+              color: const Color(0xFF0A1018).withValues(alpha: a * 0.9),
+              offset: const Offset(0, 2),
+              blurRadius: 3,
+            ),
+            if (!breaking && tier >= 2)
+              Shadow(
+                color: color.withValues(alpha: a * 0.55),
+                offset: Offset.zero,
+                blurRadius: 8,
+              ),
+          ],
+        ),
+      );
+    });
   }
 
   void show(int combo) {
@@ -88,23 +142,16 @@ class ComboDisplay extends PositionComponent with HasGameReference<DinoGame> {
 
     if (_isBreaking) {
       final breakAlpha = (_breakTimer / _breakDuration).clamp(0.0, 1.0);
-      final breakPaint = TextPaint(
-        style: TextStyle(
-          color: const Color(0xFF9E9E9E).withValues(alpha: breakAlpha), // Desaturated gray
-          fontSize: 20,
-          fontWeight: FontWeight.w900,
-          letterSpacing: 1.2,
-          shadows: [
-            Shadow(
-              color: Colors.black.withValues(alpha: breakAlpha * 0.8),
-              offset: const Offset(1, 1),
-              blurRadius: 3,
-            ),
-          ],
-        ),
+      final breakPaint = _cachedPaint(
+        tier: 0,
+        alpha: breakAlpha,
+        breaking: true,
       );
 
-      final renderPos = Vector2(game.player.position.x + 50, game.player.position.y - 30);
+      final renderPos = Vector2(
+        game.player.position.x + 50,
+        game.player.position.y - 30,
+      );
       breakPaint.render(
         canvas,
         'COMBO LOST!',
@@ -117,31 +164,15 @@ class ComboDisplay extends PositionComponent with HasGameReference<DinoGame> {
     final yOffset = (1 - alpha) * 20;
 
     final popProgress = (1.0 - (_popTimer / _popDuration)).clamp(0.0, 1.0);
-    final scale = _popTimer > 0 ? 1.0 + 0.35 * math.sin(popProgress * math.pi) : 1.0;
+    final scale = _popTimer > 0
+        ? 1.0 + 0.35 * math.sin(popProgress * math.pi)
+        : 1.0;
 
-    final heatColor = getHeatColor(_combo);
     final fontSize = (22.0 + math.min(_combo, 20) * 1.2);
-
-    final paint = TextPaint(
-      style: TextStyle(
-        color: heatColor.withValues(alpha: alpha),
-        fontSize: fontSize,
-        fontWeight: FontWeight.w900,
-        letterSpacing: 1.1,
-        shadows: [
-          Shadow(
-            color: Colors.black.withValues(alpha: alpha),
-            offset: const Offset(1.5, 1.5),
-            blurRadius: 3,
-          ),
-          if (_combo >= 10)
-            Shadow(
-              color: heatColor.withValues(alpha: alpha * 0.6),
-              offset: Offset.zero,
-              blurRadius: 8,
-            ),
-        ],
-      ),
+    final paint = _cachedPaint(
+      tier: _tierFor(_combo),
+      alpha: alpha,
+      fontSize: fontSize,
     );
 
     final renderX = game.player.position.x + 50.0;

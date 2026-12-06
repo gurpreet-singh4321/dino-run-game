@@ -11,7 +11,7 @@ import 'package:dino_run_epochs/game/game_state.dart';
 import 'package:dino_run_epochs/managers/coin_manager.dart';
 import 'package:dino_run_epochs/managers/settings_manager.dart';
 import 'package:dino_run_epochs/skins/new_dino_skin.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';

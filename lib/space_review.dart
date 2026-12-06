@@ -1,5 +1,5 @@
 // Isolated, in-memory flight review. Run with -t lib/space_review.dart.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flame/game.dart';
 import 'components/ui/adventure_theme.dart';
 import 'components/ui/main_menu_overlay.dart';

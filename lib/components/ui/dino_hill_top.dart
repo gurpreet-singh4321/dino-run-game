@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Compact painterly sculpted hill top beneath Dino's feet, shaded to blend
 /// seamlessly into the illustrated game background across all six epochs.

@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flame/components.dart';
 import '../utils/colors.dart';
 
@@ -106,17 +106,6 @@ class ParticlePool extends PositionComponent with HasGameReference<DinoGame> {
     _particles.add(p);
   }
 
-  void _addParticle(_Particle particle) {
-    if (_particles.length >= maxParticles) {
-      if (_oldestIndex >= _particles.length) _oldestIndex = 0;
-      _freePool.add(_particles[_oldestIndex]);
-      _particles[_oldestIndex] = particle;
-      _oldestIndex = (_oldestIndex + 1) % maxParticles;
-      return;
-    }
-    _particles.add(particle);
-  }
-
   void emitStumble(Vector2 pos) {
     _emit(pos, 6, const Color(0xFFEAC58A), .32, 70, 4);
   }
@@ -134,35 +123,31 @@ class ParticlePool extends PositionComponent with HasGameReference<DinoGame> {
     };
     if (material == HazardMaterial.feathers) {
       // A living bird escapes upward; it never breaks into fragments.
-      _addParticle(
-        _Particle(
-          x: pos.x,
-          y: pos.y,
-          vx: 180,
-          vy: -170,
-          life: .65,
-          maxLife: .65,
-          color: palette.first,
-          radius: 10,
-          material: material,
-        ),
+      _spawnParticle(
+        x: pos.x,
+        y: pos.y,
+        vx: 180,
+        vy: -170,
+        life: .65,
+        maxLife: .65,
+        color: palette.first,
+        radius: 10,
+        material: material,
       );
       return;
     }
     for (var i = 0; i < 12; i++) {
-      _addParticle(
-        _Particle(
-          x: pos.x,
-          y: pos.y,
-          vx: (i.isEven ? -1 : 1) * (35 + _rng.nextDouble() * 100),
-          vy: -60 - _rng.nextDouble() * 110,
-          life: .55,
-          maxLife: .55,
-          color: palette[i % 2],
-          radius: 2 + _rng.nextDouble() * 3,
-          material: material,
-          angle: _rng.nextDouble() * math.pi,
-        ),
+      _spawnParticle(
+        x: pos.x,
+        y: pos.y,
+        vx: (i.isEven ? -1 : 1) * (35 + _rng.nextDouble() * 100),
+        vy: -60 - _rng.nextDouble() * 110,
+        life: .55,
+        maxLife: .55,
+        color: palette[i % 2],
+        radius: 2 + _rng.nextDouble() * 3,
+        material: material,
+        angle: _rng.nextDouble() * math.pi,
       );
     }
   }
@@ -173,19 +158,17 @@ class ParticlePool extends PositionComponent with HasGameReference<DinoGame> {
 
   void emitDesertFootstepDust(Vector2 pos) {
     for (int i = 0; i < 3; i++) {
-      _addParticle(
-        _Particle(
-          x: pos.x - 4 + (_rng.nextDouble() - 0.5) * 6,
-          y: pos.y - 2 + (_rng.nextDouble() - 0.5) * 4,
-          vx: -60 - _rng.nextDouble() * 50,
-          vy: -15 - _rng.nextDouble() * 25,
-          life: 0.35,
-          maxLife: 0.35,
-          color: (i % 2 == 0)
-              ? const Color(0xFFFBE49B)
-              : const Color(0xFFE5A038),
-          radius: 2.0 + _rng.nextDouble() * 2.5,
-        ),
+      _spawnParticle(
+        x: pos.x - 4 + (_rng.nextDouble() - 0.5) * 6,
+        y: pos.y - 2 + (_rng.nextDouble() - 0.5) * 4,
+        vx: -60 - _rng.nextDouble() * 50,
+        vy: -15 - _rng.nextDouble() * 25,
+        life: 0.35,
+        maxLife: 0.35,
+        color: (i % 2 == 0)
+            ? const Color(0xFFFBE49B)
+            : const Color(0xFFE5A038),
+        radius: 2.0 + _rng.nextDouble() * 2.5,
       );
     }
   }
@@ -195,40 +178,36 @@ class ParticlePool extends PositionComponent with HasGameReference<DinoGame> {
       final angle = math.pi + (_rng.nextDouble() - 0.5) * (math.pi * 0.9);
       final speed = 50 + _rng.nextDouble() * 110;
       final isQuartz = _rng.nextDouble() > 0.7;
-      _addParticle(
-        _Particle(
-          x: pos.x + (_rng.nextDouble() - 0.5) * 20,
-          y: pos.y - 2,
-          vx: math.cos(angle) * speed - 30,
-          vy: -20 - _rng.nextDouble() * 60,
-          life: 0.55,
-          maxLife: 0.55,
-          color: isQuartz
-              ? Colors.white
-              : (i % 2 == 0
-                    ? const Color(0xFFFFD54F)
-                    : const Color(0xFFD7CCC8)),
-          radius: 2.2 + _rng.nextDouble() * 3.0,
-        ),
+      _spawnParticle(
+        x: pos.x + (_rng.nextDouble() - 0.5) * 20,
+        y: pos.y - 2,
+        vx: math.cos(angle) * speed - 30,
+        vy: -20 - _rng.nextDouble() * 60,
+        life: 0.55,
+        maxLife: 0.55,
+        color: isQuartz
+            ? Colors.white
+            : (i % 2 == 0
+                  ? const Color(0xFFFFD54F)
+                  : const Color(0xFFD7CCC8)),
+        radius: 2.2 + _rng.nextDouble() * 3.0,
       );
     }
   }
 
   void emitDesertNearMiss(Vector2 pos) {
     for (int i = 0; i < 12; i++) {
-      _addParticle(
-        _Particle(
-          x: pos.x + (_rng.nextDouble() - 0.5) * 16,
-          y: pos.y + (_rng.nextDouble() - 0.5) * 25,
-          vx: -80 - _rng.nextDouble() * 100,
-          vy: (_rng.nextDouble() - 0.5) * 90,
-          life: 0.45,
-          maxLife: 0.45,
-          color: (i % 2 == 0)
-              ? const Color(0xFFFFD700)
-              : const Color(0xFFFFF9C4),
-          radius: 1.8 + _rng.nextDouble() * 2.8,
-        ),
+      _spawnParticle(
+        x: pos.x + (_rng.nextDouble() - 0.5) * 16,
+        y: pos.y + (_rng.nextDouble() - 0.5) * 25,
+        vx: -80 - _rng.nextDouble() * 100,
+        vy: (_rng.nextDouble() - 0.5) * 90,
+        life: 0.45,
+        maxLife: 0.45,
+        color: (i % 2 == 0)
+            ? const Color(0xFFFFD700)
+            : const Color(0xFFFFF9C4),
+        radius: 1.8 + _rng.nextDouble() * 2.8,
       );
     }
   }
@@ -248,35 +227,31 @@ class ParticlePool extends PositionComponent with HasGameReference<DinoGame> {
       final angle = _rng.nextDouble() * 2 * math.pi;
       final speed = 40.0 + _rng.nextDouble() * 60.0;
       final color = i % 2 == 0 ? GameColors.coinGold : const Color(0xFFFFF9C4);
-      _addParticle(
-        _Particle(
-          x: pos.x + (_rng.nextDouble() - 0.5) * 6,
-          y: pos.y + (_rng.nextDouble() - 0.5) * 6,
-          vx: math.cos(angle) * speed,
-          vy: math.sin(angle) * speed - 20.0,
-          life: 0.35 + _rng.nextDouble() * 0.15,
-          maxLife: 0.50,
-          color: color,
-          radius: 1.5 + _rng.nextDouble() * 2.0,
-        ),
+      _spawnParticle(
+        x: pos.x + (_rng.nextDouble() - 0.5) * 6,
+        y: pos.y + (_rng.nextDouble() - 0.5) * 6,
+        vx: math.cos(angle) * speed,
+        vy: math.sin(angle) * speed - 20.0,
+        life: 0.35 + _rng.nextDouble() * 0.15,
+        maxLife: 0.50,
+        color: color,
+        radius: 1.5 + _rng.nextDouble() * 2.0,
       );
     }
 
     // Quick expanding ring: radius 12 -> 28, alpha fade over ~0.20s
-    _addParticle(
-      _Particle(
-        x: pos.x,
-        y: pos.y,
-        vx: 0,
-        vy: 0,
-        life: 0.20,
-        maxLife: 0.20,
-        color: const Color(0xFFFFD54F),
-        radius: 12.0,
-        isRing: true,
-        startRadius: 12.0,
-        endRadius: 28.0,
-      ),
+    _spawnParticle(
+      x: pos.x,
+      y: pos.y,
+      vx: 0,
+      vy: 0,
+      life: 0.20,
+      maxLife: 0.20,
+      color: const Color(0xFFFFD54F),
+      radius: 12.0,
+      isRing: true,
+      startRadius: 12.0,
+      endRadius: 28.0,
     );
   }
 
@@ -287,38 +262,34 @@ class ParticlePool extends PositionComponent with HasGameReference<DinoGame> {
   void emitCuteDeath(Vector2 pos) {
     for (int i = 0; i < 14; i++) {
       final isHeart = i % 2 == 0;
-      _addParticle(
-        _Particle(
-          x: pos.x + (_rng.nextDouble() - 0.5) * 35,
-          y: pos.y + (_rng.nextDouble() - 0.5) * 20,
-          vx: (_rng.nextDouble() - 0.5) * 70,
-          vy: -50 - _rng.nextDouble() * 80,
-          life: 0.8,
-          maxLife: 0.8,
-          color: isHeart ? const Color(0xFFFF4081) : const Color(0xFFFFD700),
-          radius: 3.5 + _rng.nextDouble() * 3.5,
-        ),
+      _spawnParticle(
+        x: pos.x + (_rng.nextDouble() - 0.5) * 35,
+        y: pos.y + (_rng.nextDouble() - 0.5) * 20,
+        vx: (_rng.nextDouble() - 0.5) * 70,
+        vy: -50 - _rng.nextDouble() * 80,
+        life: 0.8,
+        maxLife: 0.8,
+        color: isHeart ? const Color(0xFFFF4081) : const Color(0xFFFFD700),
+        radius: 3.5 + _rng.nextDouble() * 3.5,
       );
     }
   }
 
   void emitWaterSplash(Vector2 pos) {
     for (int i = 0; i < 5; i++) {
-      _addParticle(
-        _Particle(
-          x: pos.x + (_rng.nextDouble() - 0.5) * 16,
-          y: pos.y + (_rng.nextDouble() - 0.5) * 4,
-          vx: (_rng.nextDouble() - 0.5) * 40,
-          vy: -25 - _rng.nextDouble() * 35,
-          life: 0.35,
-          maxLife: 0.35,
-          color: Color.lerp(
-            const Color(0xFF4DEEEA),
-            Colors.white,
-            _rng.nextDouble(),
-          )!,
-          radius: 1.5 + _rng.nextDouble() * 2.5,
-        ),
+      _spawnParticle(
+        x: pos.x + (_rng.nextDouble() - 0.5) * 16,
+        y: pos.y + (_rng.nextDouble() - 0.5) * 4,
+        vx: (_rng.nextDouble() - 0.5) * 40,
+        vy: -25 - _rng.nextDouble() * 35,
+        life: 0.35,
+        maxLife: 0.35,
+        color: Color.lerp(
+          const Color(0xFF4DEEEA),
+          Colors.white,
+          _rng.nextDouble(),
+        )!,
+        radius: 1.5 + _rng.nextDouble() * 2.5,
       );
     }
   }
@@ -326,41 +297,37 @@ class ParticlePool extends PositionComponent with HasGameReference<DinoGame> {
   void emitLavaSparks(Vector2 pos) {
     for (int i = 0; i < 8; i++) {
       final isRock = _rng.nextDouble() > 0.6;
-      _addParticle(
-        _Particle(
-          x: pos.x + (_rng.nextDouble() - 0.5) * 35,
-          y: pos.y,
-          vx: (_rng.nextDouble() - 0.5) * 70,
-          vy: -70 - _rng.nextDouble() * 90,
-          life: 0.65,
-          maxLife: 0.65,
-          color: isRock
-              ? const Color(0xFF3E2723)
-              : (_rng.nextDouble() > 0.5
-                    ? const Color(0xFFFFD700)
-                    : const Color(0xFFFF5722)),
-          radius: isRock
-              ? 2.5 + _rng.nextDouble() * 3.5
-              : 1.5 + _rng.nextDouble() * 2.5,
-        ),
+      _spawnParticle(
+        x: pos.x + (_rng.nextDouble() - 0.5) * 35,
+        y: pos.y,
+        vx: (_rng.nextDouble() - 0.5) * 70,
+        vy: -70 - _rng.nextDouble() * 90,
+        life: 0.65,
+        maxLife: 0.65,
+        color: isRock
+            ? const Color(0xFF3E2723)
+            : (_rng.nextDouble() > 0.5
+                  ? const Color(0xFFFFD700)
+                  : const Color(0xFFFF5722)),
+        radius: isRock
+            ? 2.5 + _rng.nextDouble() * 3.5
+            : 1.5 + _rng.nextDouble() * 2.5,
       );
     }
   }
 
   void emitLavaEmber(Vector2 pos) {
-    _addParticle(
-      _Particle(
-        x: pos.x + (_rng.nextDouble() - 0.5) * 24,
-        y: pos.y,
-        vx: (_rng.nextDouble() - 0.5) * 20,
-        vy: -35 - _rng.nextDouble() * 35,
-        life: 0.85,
-        maxLife: 0.85,
-        color: _rng.nextBool()
-            ? const Color(0xFFFFD54F)
-            : const Color(0xFFFF5722),
-        radius: 1.5 + _rng.nextDouble() * 1.5,
-      ),
+    _spawnParticle(
+      x: pos.x + (_rng.nextDouble() - 0.5) * 24,
+      y: pos.y,
+      vx: (_rng.nextDouble() - 0.5) * 20,
+      vy: -35 - _rng.nextDouble() * 35,
+      life: 0.85,
+      maxLife: 0.85,
+      color: _rng.nextBool()
+          ? const Color(0xFFFFD54F)
+          : const Color(0xFFFF5722),
+      radius: 1.5 + _rng.nextDouble() * 1.5,
     );
   }
 
@@ -372,17 +339,15 @@ class ParticlePool extends PositionComponent with HasGameReference<DinoGame> {
       final color = (accentColor != null && i % 2 == 0)
           ? accentColor
           : (i % 3 == 0 ? const Color(0xFFFFD54F) : Colors.white);
-      _addParticle(
-        _Particle(
-          x: _rng.nextDouble() * w,
-          y: _rng.nextDouble() * h,
-          vx: (_rng.nextDouble() - 0.5) * 40,
-          vy: -10 - _rng.nextDouble() * 30,
-          life: 0.9 + _rng.nextDouble() * 0.5,
-          maxLife: 1.4,
-          color: color,
-          radius: 2 + _rng.nextDouble() * 3.5,
-        ),
+      _spawnParticle(
+        x: _rng.nextDouble() * w,
+        y: _rng.nextDouble() * h,
+        vx: (_rng.nextDouble() - 0.5) * 40,
+        vy: -10 - _rng.nextDouble() * 30,
+        life: 0.9 + _rng.nextDouble() * 0.5,
+        maxLife: 1.4,
+        color: color,
+        radius: 2 + _rng.nextDouble() * 3.5,
       );
     }
   }
@@ -403,17 +368,15 @@ class ParticlePool extends PositionComponent with HasGameReference<DinoGame> {
       final speed = 40.0 + _rng.nextDouble() * 100.0;
       final life = 0.5 + _rng.nextDouble() * 0.35;
       final color = palette[_rng.nextInt(palette.length)];
-      _addParticle(
-        _Particle(
-          x: pos.x,
-          y: pos.y,
-          vx: math.cos(angle) * speed,
-          vy: math.sin(angle) * speed - 15.0,
-          life: life,
-          maxLife: life,
-          color: color,
-          radius: 2.0 + _rng.nextDouble() * 2.5,
-        ),
+      _spawnParticle(
+        x: pos.x,
+        y: pos.y,
+        vx: math.cos(angle) * speed,
+        vy: math.sin(angle) * speed - 15.0,
+        life: life,
+        maxLife: life,
+        color: color,
+        radius: 2.0 + _rng.nextDouble() * 2.5,
       );
     }
   }
@@ -423,19 +386,17 @@ class ParticlePool extends PositionComponent with HasGameReference<DinoGame> {
     for (int i = 0; i < 2; i++) {
       final y = _rng.nextDouble() * game.size.y;
       final length = 150 + _rng.nextDouble() * 300;
-      _addParticle(
-        _Particle(
-          x: game.size.x + length,
-          y: y,
-          vx: -1200 - _rng.nextDouble() * 800,
-          vy: 0,
-          life: 1.5,
-          maxLife: 1.5,
-          color: const Color(0x66FFFFFF),
-          radius: 1.5 + _rng.nextDouble() * 1.5,
-          isLine: true,
-          length: length,
-        ),
+      _spawnParticle(
+        x: game.size.x + length,
+        y: y,
+        vx: -1200 - _rng.nextDouble() * 800,
+        vy: 0,
+        life: 1.5,
+        maxLife: 1.5,
+        color: const Color(0x66FFFFFF),
+        radius: 1.5 + _rng.nextDouble() * 1.5,
+        isLine: true,
+        length: length,
       );
     }
   }

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Central color palette — all game colors in one place.
 /// Matches the Dino Run: Epochs asset specification.

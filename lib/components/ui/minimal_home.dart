@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../skins/skin.dart';
 import 'animated_dino_preview.dart';
 import 'adventure_theme.dart';

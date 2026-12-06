@@ -1,26 +1,27 @@
 name: dino_run_epochs
 description: "A new Flutter project."
 publish_to: 'none'
-version: 1.0.0+2
+version: 1.0.0+4
 
 environment:
-  sdk: ^3.12.2
+  sdk: ^3.14.2
 
 dependencies:
   flutter:
     sdk: flutter
-  flame: ^1.18.0
-  flame_audio: ^2.10.0
-  flame_tiled: ^1.20.0
-  shared_preferences: ^2.2.3
-  vibration: ^2.0.0
+  material_ui: ^1.12.0
+  flame: ^1.38.2
+  flame_audio: ^2.12.2
+  flame_tiled: ^3.1.2
+  shared_preferences: ^2.5.6
+  vibration: ^3.2.1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
-  flutter_launcher_icons: ^0.13.1
-
+  flutter_launcher_icons: ^0.14.4
+  shared_preferences_platform_interface: ^2.4.2
 flutter_launcher_icons:
   android: "ic_launcher"
   ios: true
@@ -29,7 +30,7 @@ flutter_launcher_icons:
     generate: true
     image_path: "assets/images/app_icon.png"
   image_path: "assets/images/app_icon.png"
-  adaptive_icon_background: "#101820"
+  adaptive_icon_background: "#B6D8E8"
   adaptive_icon_foreground: "assets/images/app_icon_foreground.png"
   min_sdk_android: 21
 
@@ -37,9 +38,12 @@ flutter:
   uses-material-design: true
 
   assets:
-    - assets/images/
+    - assets/images/boot_dino.png
+    - assets/images/cart_painted_v1.png
+    - assets/images/jetpack_painted_v2.png
+    - assets/images/new_dino_rig.png
+    - assets/images/title_key_art.jpg
     - assets/images/biomes/
-    - assets/images/app_icon.png
     - assets/audio/
 
   fonts:

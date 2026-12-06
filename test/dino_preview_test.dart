@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dino_run_epochs/components/ui/animated_dino_preview.dart';
 import 'package:dino_run_epochs/skins/new_dino_skin.dart';

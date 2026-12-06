@@ -259,15 +259,15 @@ class NewDinoSkin extends CharacterSkin {
   void _arm(Canvas c, bool far) {
     final swing = math.sin(motion.phase * math.pi * 2 + (far ? math.pi : 0));
     if (far) {
-      // Anchor the far shoulder cleanly under the right collar/chest edge so
-      // it joins the torso naturally while the full forearm & 4-fingered paw
-      // extend clear past the vest/belly at proportional scale.
+      // Anchor the true shoulder joint inside the right chest contour so the
+      // arm never detaches when swinging forward during jumps, and extend only
+      // the lower forearm & paw clear past the vest.
       c.save();
-      c.translate(75.8, 64.5 + motion.bodyY);
+      c.translate(71.2, 65.8 + motion.bodyY);
       c.rotate(
         swing * .42 * motion.run -
             .24 * (1 - motion.drivingMix) -
-            motion.air * .48 -
+            motion.air * .28 -
             motion.damage * .25 -
             motion.drivingMix * .28 -
             motion.yawn * .25 -
@@ -277,7 +277,7 @@ class NewDinoSkin extends CharacterSkin {
       _part(
         c,
         3,
-        const Rect.fromLTWH(-6.4, -2.6, 16.8, 25.8),
+        const Rect.fromLTWH(-9.7, -5.2, 16.8, 25.8),
         far: true,
         farTint: const Color(0xFFF6D26E),
       );

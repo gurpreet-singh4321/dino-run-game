@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flame/components.dart';
 import '../game/dino_game.dart';
 import '../game/game_state.dart';
@@ -39,6 +39,8 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
   ui.Image? _volcanoBgImage;
   ui.Image? _cosmosBgImage;
   ui.Image? _orbitBgImage;
+  final List<ui.Image> _bakedSeamlessImages = [];
+  final Set<ui.Image> _seamlessImageSet = {};
 
   final Paint _skyPaint = Paint();
   String? _cachedSkyKey;
@@ -94,6 +96,77 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
     return null;
   }
 
+  Future<ui.Image?> _bakeSeamlessPanorama(ui.Image? src) async {
+    if (src == null) return null;
+    try {
+      final w = src.width.toDouble();
+      final h = src.height.toDouble();
+      final feather = (w * 0.16).roundToDouble();
+      final tileW = (w - feather).round();
+      if (tileW <= 64 || feather <= 16) return src;
+
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      final basePaint = Paint()..filterQuality = FilterQuality.medium;
+
+      // Base slice [0 .. tileW] keeps centerpiece and right-side landmarks untouched
+      canvas.drawImageRect(
+        src,
+        Rect.fromLTWH(0, 0, tileW.toDouble(), h),
+        Rect.fromLTWH(0, 0, tileW.toDouble(), h),
+        basePaint,
+      );
+
+      // Blend trailing edge [tileW .. w] smoothly into leading [0 .. feather]
+      final blendRect = Rect.fromLTWH(0, 0, feather, h);
+      canvas.saveLayer(blendRect, Paint());
+      canvas.drawImageRect(
+        src,
+        Rect.fromLTWH(tileW.toDouble(), 0, feather, h),
+        blendRect,
+        basePaint,
+      );
+      canvas.drawRect(
+        blendRect,
+        Paint()
+          ..blendMode = ui.BlendMode.dstIn
+          ..shader = const LinearGradient(
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: [Color(0xFFFFFFFF), Color(0x00FFFFFF)],
+          ).createShader(blendRect),
+      );
+      canvas.restore();
+
+      final pic = recorder.endRecording();
+      final baked = await pic.toImage(tileW, src.height);
+      pic.dispose();
+      _bakedSeamlessImages.add(baked);
+      _seamlessImageSet.add(baked);
+      return baked;
+    } catch (_) {
+      return src;
+    }
+  }
+
+  @override
+  void onRemove() {
+    for (final img in _bakedSeamlessImages) {
+      img.dispose();
+    }
+    _bakedSeamlessImages.clear();
+    _seamlessImageSet.clear();
+    super.onRemove();
+  }
+
+  @override
+  void onGameResize(Vector2 size) {
+    super.onGameResize(size);
+    if (isMounted || isLoaded) {
+      this.size = game.size;
+    }
+  }
+
   @override
   Future<void> onLoad() async {
     size = game.size;
@@ -109,12 +182,21 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
       _loadImageSafely(['assets/images/biomes/orbit_painted_v1.png']),
     ]);
 
-    _desertBgImage = results[0];
-    _rainBgImage = results[1];
-    _forestBgImage = results[2];
-    _iceBgImage = results[3];
-    _volcanoBgImage = results[4];
-    _cosmosBgImage = results[5];
+    final baked = await Future.wait([
+      _bakeSeamlessPanorama(results[0]),
+      _bakeSeamlessPanorama(results[1]),
+      _bakeSeamlessPanorama(results[2]),
+      _bakeSeamlessPanorama(results[3]),
+      _bakeSeamlessPanorama(results[4]),
+      _bakeSeamlessPanorama(results[5]),
+    ]);
+
+    _desertBgImage = baked[0] ?? results[0];
+    _rainBgImage = baked[1] ?? results[1];
+    _forestBgImage = baked[2] ?? results[2];
+    _iceBgImage = baked[3] ?? results[3];
+    _volcanoBgImage = baked[4] ?? results[4];
+    _cosmosBgImage = baked[5] ?? results[5];
     _orbitBgImage = results[6];
 
     // Spawn pterodactyls for prehistoric skies
@@ -581,6 +663,8 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
     _drawBiomeTransitionFog(canvas);
   }
 
+  static final Paint _layerAlphaPaint = Paint();
+
   void _drawBiomeElements(
     Canvas canvas,
     String currentBiome,
@@ -590,10 +674,8 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
     double alpha,
   ) {
     if (alpha < 0.99) {
-      canvas.saveLayer(
-        rect,
-        Paint()..color = Colors.white.withValues(alpha: alpha),
-      );
+      _layerAlphaPaint.color = Colors.white.withValues(alpha: alpha);
+      canvas.saveLayer(rect, _layerAlphaPaint);
     }
 
     // Cosmic space nebulae & ringed planet (procedural fallback only)
@@ -2355,14 +2437,19 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
 
     final baseIndex = (scroll / tileW).floor();
     double startX = -(scroll % tileW);
+    int i = 0;
+    while (startX > -24) {
+      startX -= tileW;
+      i--;
+    }
 
     // 1.5px overlap seals floating-point and sub-pixel anti-aliasing cracks across consecutive tiles
     const overlap = 1.5;
     final destRectLocal = Rect.fromLTWH(0, 0, tileW + overlap, h);
 
-    int i = 0;
     while (startX < size.x + 50) {
-      final isMirrored = mirrorTiling && ((baseIndex + i).abs() % 2 == 1);
+      final useMirror = mirrorTiling && !_seamlessImageSet.contains(img);
+      final isMirrored = useMirror && ((baseIndex + i).abs() % 2 == 1);
       if (isMirrored) {
         canvas.save();
         // Translate by (startX + tileW + overlap) so that the mirrored tile spans

@@ -1,7 +1,7 @@
 import 'dart:async' show unawaited;
 import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../game/dino_game.dart';
 import '../../managers/audio_manager.dart';
 import '../../skins/cart_skins.dart';

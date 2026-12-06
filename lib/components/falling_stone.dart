@@ -1,5 +1,6 @@
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'dart:ui' as ui;
+import 'package:material_ui/material_ui.dart';
 import 'package:flame/components.dart';
 import 'package:flame/collisions.dart';
 import '../game/dino_game.dart';
@@ -48,9 +49,14 @@ class FallingStone extends PositionComponent with HasGameReference<DinoGame> {
     super.update(dt);
     if (game.state != GameState.playing) return;
     // Lock the telegraphed impact point in front of Dino until touchdown.
-    if (children.whereType<FallingRock>().every(
-      (rock) => rock.phase == RockPhase.landed,
-    )) {
+    var allLanded = true;
+    for (final child in children) {
+      if (child is FallingRock && child.phase != RockPhase.landed) {
+        allLanded = false;
+        break;
+      }
+    }
+    if (allLanded) {
       position.x -= game.speedManager.currentSpeed * dt;
     }
     if (position.x + size.x < -40 || children.isEmpty) removeFromParent();
@@ -61,6 +67,14 @@ enum RockPhase { warning, falling, landed }
 
 class FallingRock extends PositionComponent
     with CollisionCallbacks, HasGameReference<DinoGame>, HazardContact {
+  static final Paint _shadowPaint = Paint();
+  static final Paint _warningOuterPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2.4;
+  static final Paint _warningInnerPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.6;
+
   @override
   HazardMaterial get impactMaterial => HazardMaterial.stone;
   @override
@@ -72,6 +86,21 @@ class FallingRock extends PositionComponent
   double age = 0;
   double velocityY = 0;
   late CircleHitbox hurtbox;
+  ui.Picture? _rockPic;
+  late final Path _wakePath = Path()
+    ..moveTo(diameter * .18, diameter * .35)
+    ..lineTo(diameter * .50, -diameter * .95)
+    ..lineTo(diameter * .82, diameter * .35)
+    ..close();
+  late final Paint _wakePaint = Paint()
+    ..shader = const LinearGradient(
+      begin: Alignment.bottomCenter,
+      end: Alignment.topCenter,
+      colors: [Color(0x99FF9436), Color(0x00FF5722)],
+    ).createShader(
+      Rect.fromLTWH(diameter * .18, -diameter * .9, diameter * .64, diameter),
+    );
+
   FallingRock({
     required this.diameter,
     required this.offsetX,
@@ -86,96 +115,20 @@ class FallingRock extends PositionComponent
       position: Vector2.all(diameter * .14),
       collisionType: CollisionType.inactive,
     );
+    _rockPic = _recordRockPic();
     await add(hurtbox);
   }
 
   @override
-  void update(double dt) {
-    super.update(dt);
-    if (game.state != GameState.playing) return;
-    age += dt;
-    if (phase == RockPhase.warning && age >= warningDuration) {
-      phase = RockPhase.falling;
-      hurtbox.collisionType = CollisionType.active;
-    }
-    if (phase == RockPhase.falling) {
-      velocityY += 700 * dt;
-      position.y += velocityY * dt;
-      final floor = game.ground.groundY - diameter;
-      if (position.y >= floor) {
-        position.y = floor;
-        phase = RockPhase.landed;
-        parent!.add(
-          ImpactCrater(diameter: diameter)
-            ..position = Vector2(offsetX + diameter / 2, game.ground.groundY)
-            ..priority = -1,
-        );
-        GameVibration.lightImpact();
-        game.triggerShake(duration: .10, intensity: 1.8);
-        game.particlePool.emitJumpDust(
-          absolutePosition + Vector2(diameter / 2, diameter),
-        );
-      }
-    }
+  void onRemove() {
+    _rockPic?.dispose();
+    _rockPic = null;
+    super.onRemove();
   }
 
-  @override
-  void render(Canvas canvas) {
-    final floor = game.ground.groundY - position.y;
-    final proximity = (1 - (floor - diameter) / 360).clamp(0.0, 1.0);
-    canvas.drawOval(
-      Rect.fromCenter(
-        center: Offset(diameter / 2, floor),
-        width: diameter * (1.25 - proximity * .3),
-        height: 10,
-      ),
-      Paint()
-        ..color = const Color(0xFF2E1A14).withValues(alpha: .16 + proximity * .28),
-    );
-    if (phase == RockPhase.warning) {
-      final pulse = 0.55 + math.sin(age * 14.0) * 0.45;
-      final outerRing = Rect.fromCenter(
-        center: Offset(diameter / 2, floor - 2),
-        width: diameter + 16,
-        height: 14,
-      );
-      canvas.drawOval(
-        outerRing,
-        Paint()
-          ..color = Color(0xFFFF8F2B).withValues(alpha: .28 + pulse * .45)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.4,
-      );
-      canvas.drawOval(
-        outerRing.deflate(6),
-        Paint()
-          ..color = const Color(0xFFFFE082).withValues(alpha: .4 + pulse * .5)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.6,
-      );
-    }
-
-    // Reentry wind-streak wake behind falling boulder.
-    if (phase == RockPhase.falling) {
-      final wakeRect = Rect.fromLTWH(diameter * .18, -diameter * .9, diameter * .64, diameter);
-      canvas.drawPath(
-        Path()
-          ..moveTo(diameter * .18, diameter * .35)
-          ..lineTo(diameter * .50, -diameter * .95)
-          ..lineTo(diameter * .82, diameter * .35)
-          ..close(),
-        Paint()
-          ..shader = const LinearGradient(
-            begin: Alignment.bottomCenter,
-            end: Alignment.topCenter,
-            colors: [Color(0x99FF9436), Color(0x00FF5722)],
-          ).createShader(wakeRect),
-      );
-    }
-
-    canvas.save();
-    canvas.translate(diameter / 2, diameter / 2);
-    canvas.rotate(phase == RockPhase.falling ? age * 1.8 : 0);
+  ui.Picture _recordRockPic() {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
     final radius = diameter / 2;
     final pts = <Offset>[];
     final path = Path();
@@ -217,7 +170,11 @@ class FallingRock extends PositionComponent
       Paint()..color = const Color(0x4021110C),
     );
     canvas.drawOval(
-      Rect.fromCenter(center: Offset(-radius * .26, -radius * .20), width: radius * .36, height: radius * .28),
+      Rect.fromCenter(
+        center: Offset(-radius * .26, -radius * .20),
+        width: radius * .36,
+        height: radius * .28,
+      ),
       Paint()..color = const Color(0x453B2117),
     );
     canvas.drawPath(
@@ -242,6 +199,82 @@ class FallingRock extends PositionComponent
         ..strokeCap = StrokeCap.round
         ..style = PaintingStyle.stroke,
     );
+    return recorder.endRecording();
+  }
+
+  @override
+  void update(double dt) {
+    super.update(dt);
+    if (game.state != GameState.playing) return;
+    age += dt;
+    if (phase == RockPhase.warning && age >= warningDuration) {
+      phase = RockPhase.falling;
+      hurtbox.collisionType = CollisionType.active;
+    }
+    if (phase == RockPhase.falling) {
+      velocityY += 700 * dt;
+      position.y += velocityY * dt;
+      final floor = game.ground.groundY - diameter;
+      if (position.y >= floor) {
+        position.y = floor;
+        phase = RockPhase.landed;
+        parent!.add(
+          ImpactCrater(diameter: diameter)
+            ..position = Vector2(offsetX + diameter / 2, game.ground.groundY)
+            ..priority = -1,
+        );
+        GameVibration.lightImpact();
+        game.triggerShake(duration: .10, intensity: 1.8);
+        game.particlePool.emitJumpDust(
+          absolutePosition + Vector2(diameter / 2, diameter),
+        );
+      }
+    }
+  }
+
+  @override
+  void render(Canvas canvas) {
+    final floor = game.ground.groundY - position.y;
+    final proximity = (1 - (floor - diameter) / 360).clamp(0.0, 1.0);
+    _shadowPaint.color = const Color(
+      0xFF2E1A14,
+    ).withValues(alpha: .16 + proximity * .28);
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(diameter / 2, floor),
+        width: diameter * (1.25 - proximity * .3),
+        height: 10,
+      ),
+      _shadowPaint,
+    );
+    if (phase == RockPhase.warning) {
+      final pulse = 0.55 + math.sin(age * 14.0) * 0.45;
+      final outerRing = Rect.fromCenter(
+        center: Offset(diameter / 2, floor - 2),
+        width: diameter + 16,
+        height: 14,
+      );
+      _warningOuterPaint.color = const Color(
+        0xFFFF8F2B,
+      ).withValues(alpha: .28 + pulse * .45);
+      canvas.drawOval(outerRing, _warningOuterPaint);
+      _warningInnerPaint.color = const Color(
+        0xFFFFE082,
+      ).withValues(alpha: .4 + pulse * .5);
+      canvas.drawOval(outerRing.deflate(6), _warningInnerPaint);
+    }
+
+    // Reentry wind-streak wake behind falling boulder.
+    if (phase == RockPhase.falling) {
+      canvas.drawPath(_wakePath, _wakePaint);
+    }
+
+    canvas.save();
+    canvas.translate(diameter / 2, diameter / 2);
+    if (phase == RockPhase.falling) {
+      canvas.rotate(age * 1.8);
+    }
+    canvas.drawPicture(_rockPic ??= _recordRockPic());
     canvas.restore();
   }
 }
@@ -249,9 +282,20 @@ class FallingRock extends PositionComponent
 /// A persistent scorched impact scar travels with its landed boulder.
 class ImpactCrater extends PositionComponent {
   final double diameter;
+  ui.Picture? _craterPic;
+
   ImpactCrater({required this.diameter});
+
   @override
-  void render(Canvas canvas) {
+  void onRemove() {
+    _craterPic?.dispose();
+    _craterPic = null;
+    super.onRemove();
+  }
+
+  ui.Picture _recordCraterPic() {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
     final outer = Rect.fromCenter(
       center: const Offset(0, 3),
       width: diameter * 1.85,
@@ -278,21 +322,29 @@ class ImpactCrater extends PositionComponent {
         ..strokeCap = StrokeCap.round,
     );
     // Radial fracture lines & shattered stone splinters.
+    final crackPaint = Paint()
+      ..color = const Color(0xFF5E3927)
+      ..strokeWidth = 2.0
+      ..strokeCap = StrokeCap.round;
+    final splinterPaint = Paint()..color = const Color(0xFF9E6B47);
     for (var i = 0; i < 6; i++) {
       final x = (i - 2.5) * diameter * .28;
       canvas.drawLine(
         Offset(x * .6, 8),
         Offset(x + (i.isEven ? 7 : -8), 18 + (i % 2) * 5),
-        Paint()
-          ..color = const Color(0xFF5E3927)
-          ..strokeWidth = 2.0
-          ..strokeCap = StrokeCap.round,
+        crackPaint,
       );
       canvas.drawCircle(
         Offset(x * 1.08, 15 + (i % 3) * 3.0),
         2.2 + (i % 2) * 1.0,
-        Paint()..color = const Color(0xFF9E6B47),
+        splinterPaint,
       );
     }
+    return recorder.endRecording();
+  }
+
+  @override
+  void render(Canvas canvas) {
+    canvas.drawPicture(_craterPic ??= _recordCraterPic());
   }
 }

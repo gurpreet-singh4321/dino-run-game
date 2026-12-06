@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'dart:ui' as ui;
+import 'package:material_ui/material_ui.dart';
 import 'package:flame/components.dart';
 import 'package:flame/collisions.dart';
 import '../game/dino_game.dart';
@@ -69,23 +70,43 @@ class RollingBall extends PositionComponent
     }
   }
 
+  static final Paint _shadowPaint = Paint()
+    ..color = Colors.black.withValues(alpha: 0.35);
+  static ui.Picture? _stoneBallPic;
+  static double? _stoneBallPicRadius;
+  static ui.Picture? _iceBallPic;
+  static double? _iceBallPicRadius;
+
   @override
   void render(Canvas canvas) {
     final radius = size.x / 2;
     final center = Offset(radius, radius);
 
     // Ground contact shadow
-    final shadowPaint = Paint()..color = Colors.black.withValues(alpha: 0.35);
-    canvas.drawOval(Rect.fromLTWH(0, size.y - 4, size.x, 8), shadowPaint);
+    canvas.drawOval(Rect.fromLTWH(0, size.y - 4, size.x, 8), _shadowPaint);
 
     canvas.save();
     canvas.translate(center.dx, center.dy);
     canvas.rotate(_rotationAngle);
 
     if (isIce) {
-      _renderIceBall(canvas, radius);
+      if (_iceBallPic == null || _iceBallPicRadius != radius) {
+        _iceBallPic?.dispose();
+        _iceBallPicRadius = radius;
+        final recorder = ui.PictureRecorder();
+        _renderIceBall(Canvas(recorder), radius);
+        _iceBallPic = recorder.endRecording();
+      }
+      canvas.drawPicture(_iceBallPic!);
     } else {
-      _renderStoneBall(canvas, radius);
+      if (_stoneBallPic == null || _stoneBallPicRadius != radius) {
+        _stoneBallPic?.dispose();
+        _stoneBallPicRadius = radius;
+        final recorder = ui.PictureRecorder();
+        _renderStoneBall(Canvas(recorder), radius);
+        _stoneBallPic = recorder.endRecording();
+      }
+      canvas.drawPicture(_stoneBallPic!);
     }
 
     canvas.restore();

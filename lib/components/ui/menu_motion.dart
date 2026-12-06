@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Feedback transforms only the artwork/content, preserving every hit target.
 Widget adventureButtonMotion(

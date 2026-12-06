@@ -1,5 +1,5 @@
 import 'dart:ui' as ui;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Cached orbital painting: open starfield, distant planet and a curved horizon.
 /// No landscape floor, per-frame blur, asset decode or steady-state saveLayer.

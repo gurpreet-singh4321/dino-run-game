@@ -1,7 +1,7 @@
 import '../../utils/gear_assets.dart';
 import 'dart:async';
 import 'dart:ui' as ui;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flame/game.dart';
 import '../../game/dino_game.dart';
@@ -708,6 +708,7 @@ class _GamePlayScreenState extends State<GamePlayScreen> {
 
   @override
   Widget build(BuildContext context) {
+    _game.updateSafePadding(MediaQuery.paddingOf(context));
     return Listener(
       onPointerDown: (_) => AudioManager.ensureAudioPlaying(),
       child: Scaffold(

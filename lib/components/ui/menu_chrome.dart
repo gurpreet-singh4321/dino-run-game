@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../utils/coin_art.dart';
 import '../../utils/scenery_cache.dart';
 import 'menu_motion.dart';

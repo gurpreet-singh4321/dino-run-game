@@ -1,6 +1,7 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flame/components.dart';
 import '../game/dino_game.dart';
 import '../game/game_state.dart';
@@ -35,9 +36,28 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
   final Path _groundPath = Path();
   final Paint _bgPaint = Paint();
   String? _cachedBgKey;
-  final Paint _highlightPaint = Paint()..strokeWidth = 2.5;
+  final Paint _highlightPaint = Paint()..strokeWidth = 2.0;
+  final Paint _rimShadowPaint = Paint()..strokeWidth = 3.5;
   final Paint _pebblePaint = Paint();
-  final Paint _stripPaint = Paint();
+  final Paint _stripPaint = Paint()..filterQuality = FilterQuality.low;
+  final Float64List _tileMatrix = Float64List(16);
+  final Paint _gapAbyssPaint = Paint();
+  String? _cachedGapAbyssKey;
+  final Paint _gapCliffPaint = Paint();
+  final Paint _gapRimPaint = Paint()
+    ..strokeWidth = 2.5
+    ..strokeCap = StrokeCap.round;
+  final Paint _gapRainPaint = Paint()..color = const Color(0xFF207C91);
+  final Paint _gapSproutFillPaint = Paint();
+  final Paint _gapSproutStrokePaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2;
+  final Paint _gapSproutHighlightPaint = Paint()
+    ..color = Colors.white38
+    ..strokeWidth = 2;
+  final Path _gapCliffLeft = Path();
+  final Path _gapCliffRight = Path();
+  final Path _gapSproutPath = Path();
   double _time = 0;
 
   // Space mode: ground slides down
@@ -229,6 +249,8 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
     return false;
   }
 
+  static const double _shakeOverscan = 24.0;
+
   @override
   void render(Canvas canvas) {
     final w = game.size.x;
@@ -237,8 +259,21 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
     final topColor = game.biomeManager.interpolatedGroundTop;
     final bottomColor = game.biomeManager.interpolatedGroundBottom;
     // Condition 2: Ensure ground covers the full bottom region on all screen sizes
+    // plus camera-shake overscan so impact shakes never expose black canvas edges.
     final effectiveGroundHeight = math.max(groundHeight, game.size.y - y);
-    final rect = Rect.fromLTWH(0, y, w, effectiveGroundHeight);
+    final paddedGroundHeight = effectiveGroundHeight + _shakeOverscan;
+    final gradientRect = Rect.fromLTWH(
+      -_shakeOverscan,
+      y,
+      w + _shakeOverscan * 2,
+      effectiveGroundHeight,
+    );
+    final rect = Rect.fromLTWH(
+      -_shakeOverscan,
+      y,
+      w + _shakeOverscan * 2,
+      paddedGroundHeight,
+    );
 
     canvas.save();
     if (_gaps.isEmpty) {
@@ -247,7 +282,7 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
     } else {
       // Draw ground segments (clipping gaps)
       _groundPath.reset();
-      double currentX = 0;
+      double currentX = -_shakeOverscan;
 
       _sortedGapsScratch
         ..clear()
@@ -261,15 +296,20 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
               currentX,
               y,
               gap.x - currentX,
-              effectiveGroundHeight,
+              paddedGroundHeight,
             ),
           );
         }
         currentX = math.max(currentX, gap.x + gap.width);
       }
-      if (currentX < w) {
+      if (currentX < w + _shakeOverscan) {
         _groundPath.addRect(
-          Rect.fromLTWH(currentX, y, w - currentX, effectiveGroundHeight),
+          Rect.fromLTWH(
+            currentX,
+            y,
+            (w + _shakeOverscan) - currentX,
+            paddedGroundHeight,
+          ),
         );
       }
       canvas.clipPath(_groundPath);
@@ -360,27 +400,37 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
           colors: [topColor, bottomColor],
         );
       }
-      _bgPaint.shader = gradient.createShader(rect);
+      _bgPaint.shader = gradient.createShader(gradientRect);
     }
     canvas.drawRect(rect, _bgPaint);
 
     // Blit cached ground texture tile strips (seamlessly scaled to effectiveGroundHeight)
     _renderGroundTiles(canvas, w, y, effectiveGroundHeight, detailAlpha);
 
-    // Surface top highlight line (drawn flush atop the texture tiles)
+    // Surface top bevel highlight + soft under-lip shadow band
     final topHighlightColor = currentBiome == 'DESERT'
-        ? const Color(0xFFFFF1A8)
+        ? const Color(0xFFFFE59E)
         : (currentBiome == 'COSMOS'
               ? const Color(0xFF4DEEEA)
               : (currentBiome == 'FOREST'
-                    ? const Color(0xFFCCFF90)
+                    ? const Color(0xFFB5F07E)
                     : (currentBiome == 'ICE'
                           ? const Color(0xFFE0F7FA)
                           : (currentBiome == 'VOLCANO'
-                                ? const Color(0xFFFF6D00)
+                                ? const Color(0xFFFF7A29)
                                 : topColor))));
-    _highlightPaint.color = topHighlightColor.withValues(alpha: 0.9);
-    canvas.drawLine(Offset(0, y), Offset(w, y), _highlightPaint);
+    _rimShadowPaint.color = const Color(0x38120A06);
+    canvas.drawLine(
+      Offset(-_shakeOverscan, y + 3.0),
+      Offset(w + _shakeOverscan, y + 3.0),
+      _rimShadowPaint,
+    );
+    _highlightPaint.color = topHighlightColor.withValues(alpha: 0.62);
+    canvas.drawLine(
+      Offset(-_shakeOverscan, y + 0.5),
+      Offset(w + _shakeOverscan, y + 0.5),
+      _highlightPaint,
+    );
 
     // Fallback small pebbles (deterministic scrolling positions)
     if (currentBiome != 'DESERT' &&
@@ -403,8 +453,8 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
 
     // Render Lava Gaps & True Bottom-Up Roaring Fire Pit over each gap
     for (final gap in _sortedGapsScratch) {
-      if (gap.x > w || gap.x + gap.width < -50) continue;
-      _renderLavaGeyser(canvas, gap, y, w);
+      if (gap.x > w + _shakeOverscan || gap.x + gap.width < -50) continue;
+      _renderLavaGeyser(canvas, gap, y, w + _shakeOverscan);
     }
   }
 
@@ -472,28 +522,48 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
     final pic = _biomeTilePictures[biome] ?? _biomeTilePictures['DESERT'];
 
     final double offsetX = (-_scrollOffset) % tileWidth;
-    final paint = _stripPaint..color = Color.fromRGBO(255, 255, 255, alpha);
-
-    double currentX = offsetX;
-    if (currentX > 0) currentX -= tileWidth;
-
-    while (currentX < screenWidth + tileWidth) {
-      if (img != null) {
-        canvas.drawImageRect(
+    if (img != null) {
+      final scaleY = groundHeight / tileHeight;
+      _tileMatrix
+        ..fillRange(0, 16, 0.0)
+        ..[0] = 1.0
+        ..[5] = scaleY
+        ..[10] = 1.0
+        ..[12] = offsetX
+        ..[13] = groundY
+        ..[15] = 1.0;
+      _stripPaint
+        ..color = Color.fromRGBO(255, 255, 255, alpha)
+        ..shader = ui.ImageShader(
           img,
-          const Rect.fromLTWH(0, 0, tileWidth, tileHeight),
-          Rect.fromLTWH(currentX, groundY, tileWidth, groundHeight),
-          paint,
+          ui.TileMode.repeated,
+          ui.TileMode.clamp,
+          _tileMatrix,
         );
-      } else if (pic != null) {
-        canvas.save();
-        canvas.translate(currentX, groundY);
-        if (groundHeight != tileHeight) {
-          canvas.scale(1.0, groundHeight / tileHeight);
-        }
-        canvas.drawPicture(pic);
-        canvas.restore();
+      canvas.drawRect(
+        Rect.fromLTWH(
+          -_shakeOverscan,
+          groundY,
+          screenWidth + _shakeOverscan * 2,
+          groundHeight + _shakeOverscan,
+        ),
+        _stripPaint,
+      );
+      _stripPaint.shader = null;
+      return;
+    }
+
+    if (pic == null) return;
+    double currentX = offsetX;
+    if (currentX > -_shakeOverscan) currentX -= tileWidth;
+    while (currentX < screenWidth + tileWidth + _shakeOverscan) {
+      canvas.save();
+      canvas.translate(currentX, groundY);
+      if (groundHeight != tileHeight) {
+        canvas.scale(1.0, groundHeight / tileHeight);
       }
+      canvas.drawPicture(pic);
+      canvas.restore();
       currentX += tileWidth;
     }
   }
@@ -618,7 +688,7 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
       for (double rx = 0.0; rx < w; rx += r2W) {
         r2LightPath.moveTo(rx, y + 15);
         r2LightPath.quadraticBezierTo(rx + 24, y + 20, rx + r2W, y + 15);
-        r2DarkPath.moveTo(rx + 2, y + 17);
+        r2DarkPath.moveTo(rx, y + 17);
         r2DarkPath.quadraticBezierTo(rx + 26, y + 22, rx + r2W, y + 17);
       }
       canvas.drawPath(
@@ -875,7 +945,7 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
       for (double rx = 0.0; rx < w; rx += r2W) {
         r2LightPath.moveTo(rx, y + 15);
         r2LightPath.quadraticBezierTo(rx + 24, y + 20, rx + r2W, y + 15);
-        r2DarkPath.moveTo(rx + 2, y + 17);
+        r2DarkPath.moveTo(rx, y + 17);
         r2DarkPath.quadraticBezierTo(rx + 26, y + 22, rx + r2W, y + 17);
       }
       canvas.drawPath(
@@ -1024,7 +1094,7 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
       for (double rx = 0.0; rx < w; rx += r2W) {
         r2LightPath.moveTo(rx, y + 15);
         r2LightPath.quadraticBezierTo(rx + 24, y + 20, rx + r2W, y + 15);
-        r2DarkPath.moveTo(rx + 2, y + 17);
+        r2DarkPath.moveTo(rx, y + 17);
         r2DarkPath.quadraticBezierTo(rx + 26, y + 22, rx + r2W, y + 17);
       }
       canvas.drawPath(
@@ -1163,7 +1233,7 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
       for (double rx = 0.0; rx < w; rx += r2W) {
         r2LightPath.moveTo(rx, y + 15);
         r2LightPath.quadraticBezierTo(rx + 24, y + 20, rx + r2W, y + 15);
-        r2DarkPath.moveTo(rx + 2, y + 17);
+        r2DarkPath.moveTo(rx, y + 17);
         r2DarkPath.quadraticBezierTo(rx + 26, y + 22, rx + r2W, y + 17);
       }
       canvas.drawPath(
@@ -1285,34 +1355,95 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
   }
 
   void _renderEpochGap(Canvas canvas, GroundGap gap, double y, String biome) {
-    final color = switch (biome) {
-      'RAIN' => const Color(0xFF42C9CB),
-      'FOREST' => const Color(0xFFAD8353),
-      'ICE' => const Color(0xFFA8EEFF),
-      'COSMOS' => const Color(0xFF8FEBDD),
-      _ => const Color(0xFFE7B978),
+    final (topColor, abyssTop, abyssBottom, cliffColor) = switch (biome) {
+      'RAIN' => (
+        const Color(0xFF42C9CB),
+        const Color(0xFF153742),
+        const Color(0xFF0A1B22),
+        const Color(0xFF1B302C),
+      ),
+      'FOREST' => (
+        const Color(0xFFAD8353),
+        const Color(0xFF281C11),
+        const Color(0xFF100B06),
+        const Color(0xFF2A3B1B),
+      ),
+      'ICE' => (
+        const Color(0xFFA8EEFF),
+        const Color(0xFF0B3542),
+        const Color(0xFF03171F),
+        const Color(0xFF0A4D58),
+      ),
+      'COSMOS' => (
+        const Color(0xFF8FEBDD),
+        const Color(0xFF150C2B),
+        const Color(0xFF060310),
+        const Color(0xFF241547),
+      ),
+      _ => (
+        const Color(0xFFE7B978),
+        const Color(0xFF4E261C),
+        const Color(0xFF1B0C09),
+        const Color(0xFF6D3628),
+      ),
     };
-    canvas.drawRect(
-      Rect.fromLTWH(gap.x, y, gap.width, groundHeight + 35),
-      Paint()..color = const Color(0xFF242A39),
+    final chasmRect = Rect.fromLTWH(gap.x, y, gap.width, groundHeight + 35);
+    final abyssKey = '$biome|$y|$groundHeight';
+    if (_cachedGapAbyssKey != abyssKey) {
+      _cachedGapAbyssKey = abyssKey;
+      _gapAbyssPaint.shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [abyssTop, abyssBottom],
+      ).createShader(Rect.fromLTWH(0, y, 1, groundHeight + 35));
+    }
+    canvas.drawRect(chasmRect, _gapAbyssPaint);
+    // Tapered left/right canyon cliff borders so entering fissures look like
+    // sculpted chasms rather than a flat unrendered rectangle.
+    _gapCliffPaint.color = cliffColor;
+    _gapCliffLeft
+      ..reset()
+      ..moveTo(gap.x - 4, y)
+      ..lineTo(gap.x + 2, y)
+      ..lineTo(gap.x + 6, y + 18)
+      ..lineTo(gap.x + 3, y + 38)
+      ..lineTo(gap.x + 7, y + groundHeight + 35)
+      ..lineTo(gap.x - 6, y + groundHeight + 35)
+      ..close();
+    _gapCliffRight
+      ..reset()
+      ..moveTo(gap.x + gap.width + 4, y)
+      ..lineTo(gap.x + gap.width - 2, y)
+      ..lineTo(gap.x + gap.width - 6, y + 20)
+      ..lineTo(gap.x + gap.width - 3, y + 40)
+      ..lineTo(gap.x + gap.width - 7, y + groundHeight + 35)
+      ..lineTo(gap.x + gap.width + 6, y + groundHeight + 35)
+      ..close();
+    canvas.drawPath(_gapCliffLeft, _gapCliffPaint);
+    canvas.drawPath(_gapCliffRight, _gapCliffPaint);
+    _gapRimPaint.color = topColor;
+    canvas.drawLine(
+      Offset(gap.x - 2, y + 1.5),
+      Offset(gap.x + 6, y + 1.5),
+      _gapRimPaint,
     );
     canvas.drawLine(
-      Offset(gap.x, y + 3),
-      Offset(gap.x + gap.width, y + 3),
-      Paint()
-        ..color = color
-        ..strokeWidth = 3,
+      Offset(gap.x + gap.width - 6, y + 1.5),
+      Offset(gap.x + gap.width + 2, y + 1.5),
+      _gapRimPaint,
     );
     if (biome == 'RAIN') {
       canvas.drawRect(
-        Rect.fromLTWH(gap.x, y + 12, gap.width, groundHeight),
-        Paint()..color = const Color(0xFF207C91),
+        Rect.fromLTWH(gap.x, y + 14, gap.width, groundHeight),
+        _gapRainPaint,
       );
     }
     // Match the six existing collision sprouts exactly: same x, height and clock.
     const offsets = [.08, .24, .40, .56, .72, .88];
     const frequencies = [8.0, 12.0, 16.0, 14.0, 10.0, 15.0];
     const phases = [0.0, 1.2, 2.5, .8, 3.1, 1.9];
+    _gapSproutFillPaint.color = topColor;
+    _gapSproutStrokePaint.color = topColor.withValues(alpha: .6);
     for (var i = 0; i < 6; i++) {
       final x = gap.x + gap.width * offsets[i];
       final scale = gap.eruptionTimer < .2
@@ -1329,40 +1460,42 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
         if (biome == 'RAIN') {
           canvas.drawRRect(
             RRect.fromRectAndRadius(rect, const Radius.circular(6)),
-            Paint()..color = color,
+            _gapSproutFillPaint,
           );
         } else {
-          final shape = Path()..moveTo(rect.left, rect.bottom);
+          _gapSproutPath
+            ..reset()
+            ..moveTo(rect.left, rect.bottom);
           if (biome == 'FOREST') {
-            shape.quadraticBezierTo(x + 7, rect.top + h * .4, x - 4, rect.top);
-            shape.lineTo(x + 5, rect.top + 3);
-            shape.quadraticBezierTo(
+            _gapSproutPath.quadraticBezierTo(
+              x + 7,
+              rect.top + h * .4,
+              x - 4,
+              rect.top,
+            );
+            _gapSproutPath.lineTo(x + 5, rect.top + 3);
+            _gapSproutPath.quadraticBezierTo(
               x + 13,
               rect.top + h * .5,
               rect.right,
               rect.bottom,
             );
           } else {
-            shape.lineTo(rect.left, rect.top + 8);
-            shape.lineTo(x + (biome == 'DESERT' ? 5 : 0), rect.top);
-            shape.lineTo(rect.right, rect.top + (biome == 'DESERT' ? 5 : 8));
-            shape.lineTo(rect.right, rect.bottom);
+            _gapSproutPath.lineTo(rect.left, rect.top + 8);
+            _gapSproutPath.lineTo(x + (biome == 'DESERT' ? 5 : 0), rect.top);
+            _gapSproutPath.lineTo(
+              rect.right,
+              rect.top + (biome == 'DESERT' ? 5 : 8),
+            );
+            _gapSproutPath.lineTo(rect.right, rect.bottom);
           }
-          shape.close();
-          canvas.drawPath(shape, Paint()..color = color);
-          canvas.drawPath(
-            shape,
-            Paint()
-              ..color = color.withValues(alpha: .6)
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 2,
-          );
+          _gapSproutPath.close();
+          canvas.drawPath(_gapSproutPath, _gapSproutFillPaint);
+          canvas.drawPath(_gapSproutPath, _gapSproutStrokePaint);
           canvas.drawLine(
             Offset(x, rect.top + 5),
             Offset(x, rect.bottom),
-            Paint()
-              ..color = Colors.white38
-              ..strokeWidth = 2,
+            _gapSproutHighlightPaint,
           );
         }
       }
@@ -1371,7 +1504,7 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
         Offset(x - 5, y + 8),
         Offset(x + 3, y + 22),
         Paint()
-          ..color = color.withValues(alpha: .55)
+          ..color = topColor.withValues(alpha: .55)
           ..strokeWidth = 2,
       );
     }

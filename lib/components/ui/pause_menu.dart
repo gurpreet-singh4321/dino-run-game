@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../game/dino_game.dart';
 import 'adventure_panels.dart';
 import 'illustrated_menu.dart';

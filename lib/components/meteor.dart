@@ -1,15 +1,18 @@
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'dart:ui' as ui;
+import 'package:material_ui/material_ui.dart';
 import 'package:flame/components.dart';
 import 'package:flame/collisions.dart';
 import '../game/dino_game.dart';
 import '../utils/colors.dart';
 
 class Meteor extends PositionComponent with CollisionCallbacks, HasGameReference<DinoGame> {
+  static final Paint _trailPaint = Paint();
   late Vector2 velocity;
   double rotationSpeed = 0;
   double _angle = 0;
   final List<Vector2> trail = [];
+  ui.Picture? _bodyPic;
 
   @override
   Future<void> onLoad() async {
@@ -27,55 +30,26 @@ class Meteor extends PositionComponent with CollisionCallbacks, HasGameReference
       150 + rng.nextDouble() * 150,
     );
     rotationSpeed = (rng.nextDouble() - 0.5) * 3;
+    _bodyPic = _recordBodyPic(sizeVar * 0.42);
 
     add(CircleHitbox(radius: size.x * 0.4));
     priority = 8;
   }
 
   @override
-  void update(double dt) {
-    // dt comes from the authoritative simulation clock.
-    super.update(dt);
-    position += velocity * dt;
-    _angle += rotationSpeed * dt;
-
-    // Trail
-    if (game.frameCount % 3 == 0) {
-      trail.add(position.clone() + size / 2);
-    }
-    if (trail.length > 8) {
-      trail.removeAt(0);
-    }
-
-    if (position.y > game.size.y + 50) {
-      removeFromParent();
-    }
+  void onRemove() {
+    _bodyPic?.dispose();
+    _bodyPic = null;
+    super.onRemove();
   }
 
-  @override
-  void render(Canvas canvas) {
-    // Tapered glowing plasma wake along recent trail samples.
-    for (int i = 0; i < trail.length; i++) {
-      final t = (i + 1) / trail.length;
-      final trailPos = trail[i] - position;
-      canvas.drawCircle(
-        Offset(trailPos.x, trailPos.y),
-        size.x * 0.28 * t,
-        Paint()
-          ..color = Color.lerp(
-            GameColors.meteorFire,
-            const Color(0xFFFFF176),
-            t * 0.6,
-          )!.withValues(alpha: t * 0.48),
-      );
-    }
+  ui.Picture _recordBodyPic(double r) {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
 
-    final center = Offset(size.x / 2, size.y / 2);
-    final r = size.x * 0.42;
-
-    // Atmospheric incandescent halo.
+    // Atmospheric incandescent halo (radially symmetric around origin).
     canvas.drawCircle(
-      center,
+      Offset.zero,
       r * 1.45,
       Paint()
         ..shader = RadialGradient(
@@ -84,12 +58,8 @@ class Meteor extends PositionComponent with CollisionCallbacks, HasGameReference
             GameColors.meteorFire.withValues(alpha: 0.18),
             Colors.transparent,
           ],
-        ).createShader(Rect.fromCircle(center: center, radius: r * 1.45)),
+        ).createShader(Rect.fromCircle(center: Offset.zero, radius: r * 1.45)),
     );
-
-    canvas.save();
-    canvas.translate(center.dx, center.dy);
-    canvas.rotate(_angle);
 
     // Jagged molten-cracked asteroid body.
     final rock = Path();
@@ -125,17 +95,57 @@ class Meteor extends PositionComponent with CollisionCallbacks, HasGameReference
         ..strokeCap = StrokeCap.round
         ..style = PaintingStyle.stroke,
     );
-    canvas.drawCircle(
-      Offset(r * 0.24, -r * 0.15),
-      r * 0.22,
-      Paint()..color = GameColors.meteorCrater,
-    );
-    canvas.drawCircle(
-      Offset(-r * 0.20, r * 0.26),
-      r * 0.16,
-      Paint()..color = GameColors.meteorCrater,
-    );
+    final craterPaint = Paint()..color = GameColors.meteorCrater;
+    canvas.drawCircle(Offset(r * 0.24, -r * 0.15), r * 0.22, craterPaint);
+    canvas.drawCircle(Offset(-r * 0.20, r * 0.26), r * 0.16, craterPaint);
 
+    return recorder.endRecording();
+  }
+
+  @override
+  void update(double dt) {
+    // dt comes from the authoritative simulation clock.
+    super.update(dt);
+    position += velocity * dt;
+    _angle += rotationSpeed * dt;
+
+    // Trail (bounded ring without repeated growth allocations once at cap)
+    if (game.frameCount % 3 == 0) {
+      if (trail.length >= 8) {
+        final reused = trail.removeAt(0);
+        reused.setValues(position.x + size.x / 2, position.y + size.y / 2);
+        trail.add(reused);
+      } else {
+        trail.add(Vector2(position.x + size.x / 2, position.y + size.y / 2));
+      }
+    }
+
+    if (position.y > game.size.y + 50) {
+      removeFromParent();
+    }
+  }
+
+  @override
+  void render(Canvas canvas) {
+    // Tapered glowing plasma wake along recent trail samples.
+    for (int i = 0; i < trail.length; i++) {
+      final t = (i + 1) / trail.length;
+      final tx = trail[i].x - position.x;
+      final ty = trail[i].y - position.y;
+      _trailPaint.color = Color.lerp(
+        GameColors.meteorFire,
+        const Color(0xFFFFF176),
+        t * 0.6,
+      )!.withValues(alpha: t * 0.48);
+      canvas.drawCircle(Offset(tx, ty), size.x * 0.28 * t, _trailPaint);
+    }
+
+    final center = Offset(size.x / 2, size.y / 2);
+    final pic = _bodyPic ??= _recordBodyPic(size.x * 0.42);
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+    canvas.rotate(_angle);
+    canvas.drawPicture(pic);
     canvas.restore();
   }
 }

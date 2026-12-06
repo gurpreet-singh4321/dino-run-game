@@ -1,5 +1,5 @@
 import 'dart:ui' as ui;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// One cached stamped coin face for the wallet, HUD and spinning pickups.
 class CoinArt {

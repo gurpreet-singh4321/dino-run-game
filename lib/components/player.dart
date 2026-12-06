@@ -1,6 +1,6 @@
 import '../utils/gear_assets.dart';
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../utils/vibration_util.dart';
 import 'dart:ui' as ui;
 import 'package:flame/components.dart';
@@ -101,8 +101,6 @@ class Player extends PositionComponent
         const [0.2, 1.0],
       );
   });
-  static final Paint _magnetRingPaint = Paint()..style = PaintingStyle.stroke;
-  static final Paint _magnetFillPaint = Paint()..style = PaintingStyle.fill;
   static final Paint _magnetHaloBack = Paint()
     ..style = PaintingStyle.stroke
     ..strokeWidth = 4.0;
@@ -917,24 +915,6 @@ class Player extends PositionComponent
     final showMagnet = isPowerupBlinkVisible(magnetTimer);
     final showGiant = isPowerupBlinkVisible(giantTimer);
     final showInvincible = isPowerupBlinkVisible(invincibleTimer);
-
-    // Subtle pulsing magnet pull radius visualization circle centered on Dino
-    if (showMagnet) {
-      final magnetLvl = game.coinManager.magnetLevel;
-      final pullRadius = 160.0 + (magnetLvl * 30.0);
-      final fieldRadius = (pullRadius / scale.x) * pulse;
-      final fieldCenter = Offset(size.x / 2, size.y / 2);
-
-      _magnetRingPaint
-        ..color = const Color(0xFF00E5FF).withValues(alpha: 0.14 * alphaPulse)
-        ..strokeWidth = 1.5 / scale.x;
-      canvas.drawCircle(fieldCenter, fieldRadius, _magnetRingPaint);
-
-      _magnetFillPaint.color = const Color(
-        0xFF00E5FF,
-      ).withValues(alpha: 0.03 * alphaPulse);
-      canvas.drawCircle(fieldCenter, fieldRadius, _magnetFillPaint);
-    }
 
     // 0. Ground Shadow Blob
     if (!inSpaceMode && !isDead) {

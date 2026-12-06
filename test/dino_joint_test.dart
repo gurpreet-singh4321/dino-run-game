@@ -9,17 +9,18 @@ void main() {
     'Painted torso, knees, ankles and feet remain one connected silhouette',
     () async {
       await NewDinoSkin.preload();
-      for (var sample = 0; sample < 18; sample++) {
+      for (var sample = 0; sample < 20; sample++) {
         final skin = NewDinoSkin();
-        final idle = sample >= 16;
+        final idle = sample == 16 || sample == 17;
+        final jumping = sample >= 18;
         skin.advanceMotion(
           1,
           speed: 200,
-          velocityY: 0,
-          grounded: true,
+          velocityY: jumping ? -220 : 0,
+          grounded: !jumping,
           idle: idle,
         );
-        skin.motion.phase = sample / 16;
+        skin.motion.phase = (sample % 16) / 16;
         if (sample == 17) {
           for (var i = 0; i < 420; i++) {
             skin.advanceMotion(
@@ -28,6 +29,16 @@ void main() {
               velocityY: 0,
               grounded: true,
               idle: true,
+            );
+          }
+        } else if (jumping) {
+          skin.onJump(doubleJump: sample == 19);
+          for (var i = 0; i < 12; i++) {
+            skin.advanceMotion(
+              1 / 60,
+              speed: 260,
+              velocityY: -220,
+              grounded: false,
             );
           }
         }
@@ -87,6 +98,20 @@ void main() {
                 bytes[bandPixel * 4 + 3],
                 greaterThanOrEqualTo(240),
                 reason: 'Split ankle band at sample $sample, far=$far ($x,$y)',
+              );
+            }
+          }
+        }
+        // Every opaque pixel of the far/left forearm (x >= 148, chest/belly y 120..185)
+        // must belong to the same connected silhouette as the torso.
+        for (var py = 120; py <= 185; py++) {
+          for (var px = 148; px < 190; px++) {
+            final idx = py * 200 + px;
+            if (bytes[idx * 4 + 3] >= 200) {
+              expect(
+                visited.contains(idx),
+                isTrue,
+                reason: 'Floating far arm/hand pixel at ($px,$py) sample $sample',
               );
             }
           }

@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flame/components.dart';
 import 'package:flame/collisions.dart';
 import '../game/dino_game.dart';
@@ -166,8 +166,10 @@ class Obstacle extends PositionComponent
     }
 
     // Initially deactivate hitboxes until entrance animation completes (Layer 1 gating)
-    for (final child in children.whereType<ShapeHitbox>()) {
-      child.collisionType = CollisionType.inactive;
+    for (final child in children) {
+      if (child is ShapeHitbox) {
+        child.collisionType = CollisionType.inactive;
+      }
     }
 
     final biome = game.biomeManager.effectiveBiome.name;
@@ -220,8 +222,10 @@ class Obstacle extends PositionComponent
     entranceTimer += dt;
     if (!_hitboxesActivated && isEntranceComplete) {
       _hitboxesActivated = true;
-      for (final child in children.whereType<ShapeHitbox>()) {
-        child.collisionType = CollisionType.active;
+      for (final child in children) {
+        if (child is ShapeHitbox) {
+          child.collisionType = CollisionType.active;
+        }
       }
     }
 
@@ -433,9 +437,23 @@ class Obstacle extends PositionComponent
         ? const Color(0xFF1F161D)
         : const Color(0xFF2C234A);
 
+    // Grounded contact ambient shadow directly under the obstacle base (inside [0, h] for Condition 3 clip safety).
+    final aoRect = Rect.fromLTWH(w * .02, h - 9, w * .98, 9);
     canvas.drawOval(
-      Rect.fromLTWH(w * .05, h - 6, w * .92, 8),
-      Paint()..color = const Color(0x40070B12),
+      aoRect,
+      Paint()
+        ..shader = RadialGradient(
+          colors: const [
+            Color(0x6E070B12),
+            Color(0x36070B12),
+            Color(0x00070B12),
+          ],
+          stops: const [0.0, 0.6, 1.0],
+        ).createShader(aoRect),
+    );
+    canvas.drawOval(
+      Rect.fromLTWH(w * .10, h - 4.5, w * .82, 4.5),
+      Paint()..color = const Color(0x6606090F),
     );
 
     if (forest && type == ObstacleType.bush) {
@@ -603,10 +621,14 @@ class Obstacle extends PositionComponent
       canvas.save();
       canvas.clipPath(path);
       if (desert) {
-        // Upper sunlit cap sheen + layered red-ochre canyon sandstone terraces.
-        canvas.drawOval(
-          Rect.fromCenter(center: Offset(w * .38, h * .18), width: w * .58, height: h * .28),
-          Paint()..color = const Color(0x55FFF0BE),
+        // Upper sunlit cap crescent + layered red-ochre canyon sandstone terraces.
+        canvas.drawPath(
+          Path()
+            ..moveTo(w * .14, h * .34)
+            ..quadraticBezierTo(w * .45, h * .02, w * .84, h * .24)
+            ..quadraticBezierTo(w * .48, h * .14, w * .14, h * .34)
+            ..close(),
+          Paint()..color = const Color(0x52FFF2C8),
         );
         for (final b in [(h * .30, .20), (h * .52, .26), (h * .74, .34)]) {
           canvas.drawPath(
@@ -628,6 +650,16 @@ class Obstacle extends PositionComponent
               end: Alignment.bottomRight,
               colors: [base, outline],
             ).createShader(Rect.fromLTWH(w * .56, h * .40, w * .44, h * .52)),
+        );
+        // Subtle grounded base ambient darkening so boulder anchors onto the track.
+        canvas.drawRect(
+          Rect.fromLTWH(0, h * .82, w, h * .18),
+          Paint()
+            ..shader = LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [const Color(0x00000000), outline.withValues(alpha: .42)],
+            ).createShader(Rect.fromLTWH(0, h * .82, w, h * .18)),
         );
       } else if (ice) {
         // Internal translucent crystal refraction planes.
@@ -721,15 +753,13 @@ class Obstacle extends PositionComponent
       }
       canvas.restore();
 
-      if (!desert) {
-        canvas.drawPath(
-          path,
-          Paint()
-            ..color = outline.withValues(alpha: .72)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.6,
-        );
-      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = outline.withValues(alpha: desert ? .42 : .72)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = desert ? 1.4 : 1.6,
+      );
     }
 
     // Crisp granular rock/sand flecks anchored via deterministic seed.
@@ -916,99 +946,142 @@ class Obstacle extends PositionComponent
   }
 
   void _renderCactus(Canvas canvas, double w, double h, bool tall) {
+    if (age >= 2.0) {
+      final recorder = ui.PictureRecorder();
+      _paintCactusBody(Canvas(recorder), w, h, tall, 1.0);
+      _themedArt = recorder.endRecording();
+      _renderGroundObstacle(canvas, (_) => canvas.drawPicture(_themedArt!));
+      return;
+    }
     _renderGroundObstacle(canvas, (shadowMult) {
-      final rng = math.Random(_seed);
-
-      // Ground shadow (+4px offset, radial gradient)
-      _renderGroundShadow(canvas, w, h, shadowMult);
-
-      final trunkWidth = w * 0.44;
-      final trunkRect = Rect.fromLTWH((w - trunkWidth) / 2, 0, trunkWidth, h);
-      final paint = Paint()
-        ..shader = const LinearGradient(
-          colors: [
-            Color(0xFF8BE07C),
-            Color(0xFF429B47),
-            Color(0xFF1F5D25),
-            Color(0xFF133B17),
-          ],
-          stops: [0.0, 0.36, 0.78, 1.0],
-        ).createShader(trunkRect);
-
-      void drawBloom(Offset center, double r) {
-        final petal = Paint()..color = const Color(0xFFFF5C93);
-        final inner = Paint()..color = const Color(0xFFFFD54F);
-        for (var k = 0; k < 5; k++) {
-          final a = k * (math.pi * 2 / 5) - math.pi / 2;
-          canvas.drawCircle(
-            center + Offset(math.cos(a) * r * .58, math.sin(a) * r * .58),
-            r * .56,
-            petal,
-          );
-        }
-        canvas.drawCircle(center, r * .46, inner);
-      }
-
-      // Curved sculpted saguaro arms rendered first behind trunk highlight.
-      final double branchScale = (age / 2.0).clamp(0.05, 1.0);
-      final branchCount = tall ? (2 + rng.nextInt(2)) : (1 + rng.nextInt(2));
-      for (int i = 0; i < branchCount; i++) {
-        final isRight = (i % 2 == 0);
-        final yPos = h * (0.24 + i * 0.26);
-        final branchLen = w * (0.30 + rng.nextDouble() * 0.24) * branchScale;
-        final upLen = h * (0.18 + rng.nextDouble() * 0.14) * branchScale;
-        final dir = isRight ? 1.0 : -1.0;
-        final armStart = Offset(w * 0.5 + dir * trunkWidth * 0.34, yPos);
-        final armElbow = Offset(w * 0.5 + dir * (trunkWidth * 0.34 + branchLen), yPos);
-        final armTip = Offset(armElbow.dx, yPos - upLen);
-
-        final armStroke = Paint()
-          ..shader = paint.shader
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 10.5
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round;
-        canvas.drawPath(
-          Path()
-            ..moveTo(armStart.dx, armStart.dy)
-            ..quadraticBezierTo(armElbow.dx, armElbow.dy, armTip.dx, armTip.dy),
-          armStroke,
-        );
-        drawBloom(armTip.translate(0, -4.5), 4.0);
-      }
-
-      // Main sculpted central trunk + sunlit rim + organic rib flutes.
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(trunkRect, Radius.circular(trunkWidth * 0.48)),
-        paint,
-      );
-      final ribPaint = Paint()
-        ..color = const Color(0xFFA5F090).withValues(alpha: 0.65)
-        ..strokeWidth = 1.8
-        ..strokeCap = StrokeCap.round;
-      canvas.drawLine(Offset(w * 0.41, h * 0.06), Offset(w * 0.41, h * 0.94), ribPaint);
-      canvas.drawLine(
-        Offset(w * 0.57, h * 0.06),
-        Offset(w * 0.57, h * 0.94),
-        Paint()..color = const Color(0xFF14421A).withValues(alpha: .5)..strokeWidth = 1.6..strokeCap = StrokeCap.round,
-      );
-
-      // Grouped radial spine needle tufts along left & right rib ridges.
-      final spinePaint = Paint()
-        ..color = const Color(0xFFF3F9D2)
-        ..strokeWidth = 1.2
-        ..strokeCap = StrokeCap.round;
-      for (double sy = h * 0.15; sy < h * 0.88; sy += 15) {
-        final leftX = (w - trunkWidth) / 2;
-        final rightX = (w + trunkWidth) / 2;
-        canvas.drawLine(Offset(leftX, sy), Offset(leftX - 4.0, sy - 2.2), spinePaint);
-        canvas.drawLine(Offset(leftX, sy), Offset(leftX - 4.2, sy + 1.8), spinePaint);
-        canvas.drawLine(Offset(rightX, sy), Offset(rightX + 4.0, sy - 2.2), spinePaint);
-        canvas.drawLine(Offset(rightX, sy), Offset(rightX + 4.2, sy + 1.8), spinePaint);
-      }
-
-      drawBloom(Offset(w / 2, 1.5), 5.6);
+      _paintCactusBody(canvas, w, h, tall, shadowMult);
     });
+  }
+
+  void _paintCactusBody(
+    Canvas canvas,
+    double w,
+    double h,
+    bool tall,
+    double shadowMult,
+  ) {
+    final rng = math.Random(_seed);
+
+    // Ground shadow (+4px offset, radial gradient)
+    _renderGroundShadow(canvas, w, h, shadowMult);
+
+    final trunkWidth = w * 0.44;
+    final trunkRect = Rect.fromLTWH((w - trunkWidth) / 2, 0, trunkWidth, h);
+    final paint = Paint()
+      ..shader = const LinearGradient(
+        colors: [
+          Color(0xFF8BE07C),
+          Color(0xFF429B47),
+          Color(0xFF1F5D25),
+          Color(0xFF133B17),
+        ],
+        stops: [0.0, 0.36, 0.78, 1.0],
+      ).createShader(trunkRect);
+
+    void drawBloom(Offset center, double r) {
+      final petal = Paint()..color = const Color(0xFFFF5C93);
+      final inner = Paint()..color = const Color(0xFFFFD54F);
+      for (var k = 0; k < 5; k++) {
+        final a = k * (math.pi * 2 / 5) - math.pi / 2;
+        canvas.drawCircle(
+          center + Offset(math.cos(a) * r * .58, math.sin(a) * r * .58),
+          r * .56,
+          petal,
+        );
+      }
+      canvas.drawCircle(center, r * .46, inner);
+    }
+
+    // Curved sculpted saguaro arms rendered first behind trunk highlight.
+    final double branchScale = (age / 2.0).clamp(0.05, 1.0);
+    final branchCount = tall ? (2 + rng.nextInt(2)) : (1 + rng.nextInt(2));
+    for (int i = 0; i < branchCount; i++) {
+      final isRight = (i % 2 == 0);
+      final yPos = h * (0.24 + i * 0.26);
+      final branchLen = w * (0.30 + rng.nextDouble() * 0.24) * branchScale;
+      final upLen = h * (0.18 + rng.nextDouble() * 0.14) * branchScale;
+      final dir = isRight ? 1.0 : -1.0;
+      final armStart = Offset(w * 0.5 + dir * trunkWidth * 0.34, yPos);
+      final armElbow = Offset(
+        w * 0.5 + dir * (trunkWidth * 0.34 + branchLen),
+        yPos,
+      );
+      final armTip = Offset(armElbow.dx, yPos - upLen);
+
+      final armStroke = Paint()
+        ..shader = paint.shader
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 10.5
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
+      canvas.drawPath(
+        Path()
+          ..moveTo(armStart.dx, armStart.dy)
+          ..quadraticBezierTo(armElbow.dx, armElbow.dy, armTip.dx, armTip.dy),
+        armStroke,
+      );
+      drawBloom(armTip.translate(0, -4.5), 4.0);
+    }
+
+    // Main sculpted central trunk + sunlit rim + organic rib flutes.
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(trunkRect, Radius.circular(trunkWidth * 0.48)),
+      paint,
+    );
+    final ribPaint = Paint()
+      ..color = const Color(0xFFA5F090).withValues(alpha: 0.65)
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(
+      Offset(w * 0.41, h * 0.06),
+      Offset(w * 0.41, h * 0.94),
+      ribPaint,
+    );
+    canvas.drawLine(
+      Offset(w * 0.57, h * 0.06),
+      Offset(w * 0.57, h * 0.94),
+      Paint()
+        ..color = const Color(0xFF14421A).withValues(alpha: .5)
+        ..strokeWidth = 1.6
+        ..strokeCap = StrokeCap.round,
+    );
+
+    // Grouped radial spine needle tufts along left & right rib ridges.
+    final spinePaint = Paint()
+      ..color = const Color(0xFFF3F9D2)
+      ..strokeWidth = 1.2
+      ..strokeCap = StrokeCap.round;
+    for (double sy = h * 0.15; sy < h * 0.88; sy += 15) {
+      final leftX = (w - trunkWidth) / 2;
+      final rightX = (w + trunkWidth) / 2;
+      canvas.drawLine(
+        Offset(leftX, sy),
+        Offset(leftX - 4.0, sy - 2.2),
+        spinePaint,
+      );
+      canvas.drawLine(
+        Offset(leftX, sy),
+        Offset(leftX - 4.2, sy + 1.8),
+        spinePaint,
+      );
+      canvas.drawLine(
+        Offset(rightX, sy),
+        Offset(rightX + 4.0, sy - 2.2),
+        spinePaint,
+      );
+      canvas.drawLine(
+        Offset(rightX, sy),
+        Offset(rightX + 4.2, sy + 1.8),
+        spinePaint,
+      );
+    }
+
+    drawBloom(Offset(w / 2, 1.5), 5.6);
   }
 
   void _renderRock(Canvas canvas) {

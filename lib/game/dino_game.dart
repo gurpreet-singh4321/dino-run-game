@@ -5,7 +5,7 @@ import 'dart:async';
 import 'package:flame/components.dart';
 import 'package:flame/camera.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/widgets.dart' hide Viewport;
 
 import 'package:flame/game.dart';
 import 'package:flame/events.dart';
@@ -125,10 +125,24 @@ class DinoGame extends FlameGame
   /// 0→1 for darkening sky during launch, 1→0 for lightening during return
   double spaceTransitionProgress = 0;
 
+  /// Edge-to-edge fullscreen viewport that keeps a 640x360 baseline scale while
+  /// expanding logical width or height to eliminate black letterbox/pillarbox bars.
+  double safeLeftInset = 0;
+  double safeRightInset = 0;
+
+  void updateSafePadding(EdgeInsets padding) {
+    final viewport = camera.viewport;
+    if (viewport is! FullscreenGameViewport) return;
+    final scaleX = viewport.scale.x;
+    if (scaleX <= 0) return;
+    safeLeftInset = (padding.left / scaleX).clamp(0.0, 56.0);
+    safeRightInset = (padding.right / scaleX).clamp(0.0, 56.0);
+  }
+
   DinoGame({required this.coinManager})
     : super(
         camera: CameraComponent(
-          viewport: FixedResolutionViewport(resolution: Vector2(640, 360)),
+          viewport: FullscreenGameViewport(),
         ),
       ) {
     camera.viewfinder.anchor = Anchor.topLeft;
@@ -671,7 +685,7 @@ class DinoGame extends FlameGame
   void onPanUpdate(DragUpdateInfo info) {
     if (state == GameState.spaceMode) {
       // Horizontal + vertical drag for mobile coin collection
-      final scale = (camera.viewport as FixedResolutionViewport).scale;
+      final scale = (camera.viewport as FullscreenGameViewport).scale;
       player.targetX += info.delta.global.x / scale.x;
       player.position.y += info.delta.global.y / scale.y;
       // Clamp to screen
@@ -754,5 +768,88 @@ class DinoGame extends FlameGame
     } else if (state == GameState.playing) {
       player.onJumpRelease();
     }
+  }
+}
+
+/// Fullscreen responsive viewport that avoids black letterbox/pillarbox bars
+/// on 19.5:9 / 20:9 phones and 16:10 / 4:3 screens while preserving consistent
+/// 360pt vertical physics on wide displays.
+class FullscreenGameViewport extends Viewport {
+  static const double baseWidth = 640.0;
+  static const double baseHeight = 360.0;
+
+  final Vector2 _virtualSize = Vector2(baseWidth, baseHeight);
+  final Vector2 _scaleVector = Vector2.all(1.0);
+  Rect _clipRect = Rect.zero;
+
+  @override
+  Vector2 get virtualSize => _virtualSize;
+
+  Vector2 get scale => _scaleVector;
+
+  @override
+  void onLoad() {
+    _updateForCanvas(findGame()!.canvasSize);
+  }
+
+  @override
+  void onGameResize(Vector2 size) {
+    _updateForCanvas(size);
+    super.onGameResize(size);
+  }
+
+  void _updateForCanvas(Vector2 canvasSize) {
+    if (canvasSize.x <= 0 || canvasSize.y <= 0) return;
+    final aspect = canvasSize.x / canvasSize.y;
+    const baseAspect = baseWidth / baseHeight;
+    if (aspect >= baseAspect) {
+      _virtualSize.setValues(baseHeight * aspect, baseHeight);
+      _scaleVector.setAll(canvasSize.y / baseHeight);
+    } else {
+      _virtualSize.setValues(baseWidth, baseWidth / aspect);
+      _scaleVector.setAll(canvasSize.x / baseWidth);
+    }
+    position.setZero();
+    size = canvasSize;
+    _clipRect = Rect.fromLTWH(0, 0, canvasSize.x, canvasSize.y);
+  }
+
+  @override
+  void clip(Canvas canvas) => canvas.clipRect(_clipRect, doAntiAlias: false);
+
+  @override
+  bool containsLocalPoint(Vector2 point) {
+    return point.x >= 0 &&
+        point.y >= 0 &&
+        point.x <= _virtualSize.x &&
+        point.y <= _virtualSize.y;
+  }
+
+  @override
+  void onViewportResize() {
+    _clipRect = Rect.fromLTWH(0, 0, size.x, size.y);
+  }
+
+  @override
+  void transformCanvas(Canvas canvas) {
+    canvas.scale(_scaleVector.x, _scaleVector.y);
+  }
+
+  @override
+  Vector2 globalToLocal(Vector2 point, {Vector2? output}) {
+    final viewportPoint = super.globalToLocal(point, output: output);
+    final result = output ?? viewportPoint;
+    result.setValues(
+      viewportPoint.x / _scaleVector.x,
+      viewportPoint.y / _scaleVector.y,
+    );
+    return result;
+  }
+
+  @override
+  Vector2 localToGlobal(Vector2 point, {Vector2? output}) {
+    final scaled = (output ?? Vector2.zero())
+      ..setValues(point.x * _scaleVector.x, point.y * _scaleVector.y);
+    return super.localToGlobal(scaled, output: output);
   }
 }

@@ -832,18 +832,31 @@ void main() {
   );
 
   test(
-    'Viewport mapping preserves logical physics at every landscape size',
+    'Viewport mapping preserves fullscreen edge-to-edge coverage and round-trip coordinates',
     () {
       for (final dimensions in [
         Vector2(568, 320),
         Vector2(844, 390),
+        Vector2(1024, 460),
+        Vector2(1280, 720),
         Vector2(1280, 800),
       ]) {
         game.onGameResize(dimensions);
-        expect(game.size, Vector2(640, 360));
-        final canvas = game.camera.viewport.localToGlobal(Vector2(320, 30));
+        final topLeft = game.camera.viewport.localToGlobal(Vector2.zero());
+        final bottomRight = game.camera.viewport.localToGlobal(game.size);
+        expect(topLeft.distanceTo(Vector2.zero()), lessThan(.001));
+        expect(bottomRight.distanceTo(dimensions), lessThan(.001));
+        if (dimensions.x / dimensions.y >= 16 / 9) {
+          expect(game.size.y, closeTo(360, .001));
+          expect(game.size.x, greaterThanOrEqualTo(640));
+        } else {
+          expect(game.size.x, closeTo(640, .001));
+          expect(game.size.y, greaterThanOrEqualTo(360));
+        }
+        final probe = Vector2(game.size.x * .5, 30);
+        final canvas = game.camera.viewport.localToGlobal(probe);
         expect(
-          game.canvasToPlayfield(canvas).distanceTo(Vector2(320, 30)),
+          game.canvasToPlayfield(canvas).distanceTo(probe),
           lessThan(.001),
         );
       }
