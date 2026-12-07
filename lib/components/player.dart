@@ -346,7 +346,9 @@ class Player extends PositionComponent
       _cartDistance += game.speedManager.currentSpeed * dt;
     }
     if (skin is NewDinoSkin) (skin as NewDinoSkin).motion.driving = cartActive;
-    skin.cosmetics = SkinRegistry.getById(skin.id).cosmetics;
+    final registered = SkinRegistry.getById(skin.id);
+    skin.cosmetics = registered.cosmetics;
+    skin.coatId = registered.coatId;
     skin.setPowerState(
       shield: shieldTimer > 0,
       magnet: magnetTimer > 0,
@@ -704,9 +706,12 @@ class Player extends PositionComponent
     } else if (phase == SpacePhase.coinRain) {
       // Arcade floaty zero-G physics
       if (isThrusting) {
-        velocityY -= 1050 * dt; // Upward jetpack thrust
+        velocityY -= (position.y >= game.size.y - size.y * scale.y - 26.0
+                ? 1400.0
+                : 1120.0) *
+            dt;
       } else {
-        velocityY += 460 * dt; // Gentle cosmic drift gravity
+        velocityY += 440 * dt; // Gentle cosmic drift gravity
       }
       velocityY = velocityY.clamp(-400.0, 420.0);
       position.y += velocityY * dt;
@@ -1281,6 +1286,7 @@ class Player extends PositionComponent
         _animFrame,
         pose: CharacterPose.space,
         backEquipment: _renderJetpackBack,
+        frontEquipment: _renderJetpackFront,
       );
     } else if (inSpaceMode) {
       skin.renderCharacter(
@@ -1313,8 +1319,8 @@ class Player extends PositionComponent
       );
       canvas.restore();
     }
-    // 4. Draw Jetpack Front Harness Straps (Across Dino's chest)
-    if (inSpaceMode) {
+    // 4. Draw Jetpack Front Harness Straps (for fallback non-NewDino skins)
+    if (inSpaceMode && skin is! NewDinoSkin) {
       _renderJetpackFront(canvas, drawSize);
     }
 

@@ -232,10 +232,13 @@ class SpawnManager extends Component with HasGameReference<DinoGame> {
         : CollectibleType.coin;
 
     void addCoinArc(double x, double width, double baseTopY, {int count = 4}) {
+      const coinSize = 42.0;
+      final margin = width < 140 ? 12.0 : 16.0;
+      final usable = math.max(0.0, width - coinSize - margin * 2);
       for (int i = 0; i < count; i++) {
         final t = count <= 1 ? 0.5 : i / (count - 1);
-        final cx = x + 16 + t * (width - 32);
-        final cy = baseTopY - 34.0 - math.sin(t * math.pi) * 20.0;
+        final cx = x + margin + t * usable;
+        final cy = baseTopY - 38.0 - math.sin(t * math.pi) * 20.0;
         final coin = Collectible(
           collectType: coinType,
           position: Vector2(cx, cy),
@@ -619,6 +622,18 @@ class SpawnManager extends Component with HasGameReference<DinoGame> {
         final sRight = stone.position.x + stone.size.x + 40;
         if (startX + 120 > sLeft && startX < sRight) {
           startX = sRight + 60;
+          positionValid = false;
+          break;
+        }
+      }
+      if (!positionValid) continue;
+
+      // Avoid overlapping elevated platforms
+      for (final plat in _platforms) {
+        final pLeft = plat.position.x - 48;
+        final pRight = plat.position.x + plat.size.x + 48;
+        if (startX + 130 > pLeft && startX < pRight) {
+          startX = pRight + 60;
           positionValid = false;
           break;
         }

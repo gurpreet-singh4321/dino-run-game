@@ -56,7 +56,8 @@ Future<void> cacheBootStagePreview(CharacterSkin skin, {int stage = 0}) async {
     if (hillUrl == null) return;
 
     final openSkin = SkinRegistry.createInstance(skin.id)
-      ..cosmetics = List.of(skin.cosmetics);
+      ..cosmetics = List.of(skin.cosmetics)
+      ..coatId = skin.coatId;
     final openUrl = await _renderPng(
       dinoW,
       dinoH,

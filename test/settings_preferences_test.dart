@@ -129,9 +129,24 @@ void main() {
           find.byKey(const ValueKey('settings-done')).hitTestable(),
           findsOneWidget,
         );
-        await tester.scrollUntilVisible(find.text('Reduced motion'), 100);
-        await tester.ensureVisible(find.text('Reduced motion'));
+        // All controls must fit visibly on mobile screens without scrolling.
+        for (final keyId in const [
+          'sound-setting',
+          'music-setting',
+          'sfx-setting',
+          'hud-sound-setting',
+          'vibration-setting',
+          'motion-setting',
+        ]) {
+          expect(
+            find.byKey(ValueKey(keyId)).hitTestable(),
+            findsOneWidget,
+            reason: '$keyId should fit on $size without scrolling',
+          );
+        }
+        await tester.tap(find.text('Music'));
         await tester.pump();
+        expect(SettingsManager.musicEnabled, isFalse);
         await tester.tap(find.text('Reduced motion'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));

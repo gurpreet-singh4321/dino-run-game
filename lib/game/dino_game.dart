@@ -152,12 +152,15 @@ class DinoGame extends FlameGame
   Vector2 canvasToPlayfield(Vector2 point) =>
       camera.viewport.globalToLocal(point);
 
+  bool isPauseArea(Vector2 point) =>
+      (state == GameState.playing || state == GameState.spaceMode) &&
+      point.x >= size.x / 2 - 30 &&
+      point.x <= size.x / 2 + 30 &&
+      point.y >= 14 &&
+      point.y <= 74;
+
   bool tryPauseAt(Vector2 point) {
-    if ((state == GameState.playing || state == GameState.spaceMode) &&
-        point.x >= size.x / 2 - 30 &&
-        point.x <= size.x / 2 + 30 &&
-        point.y >= 14 &&
-        point.y <= 74) {
+    if (isPauseArea(point)) {
       AudioManager.playButton();
       pauseGame();
       return true;
@@ -168,8 +171,9 @@ class DinoGame extends FlameGame
   @override
   Future<void> onLoad() async {
     await super.onLoad();
-    await NewDinoSkin.preload();
+    await NewDinoSkin.preload(coatId: coinManager.equippedCoat);
     SkinRegistry.setCosmetics(coinManager.equippedCosmetics.values);
+    SkinRegistry.setCoatId(coinManager.equippedCoat);
 
     WidgetsBinding.instance.addObserver(this);
 
@@ -462,6 +466,7 @@ class DinoGame extends FlameGame
     spawnManager.clearGroundEntities();
     spawnManager.clearMeteors();
     player.exitSpaceMode();
+    clearSpaceInput();
     spawnManager.resumeGroundSpawning();
     final shieldLvl = coinManager.shieldLevel;
     player.invincibleTimer = 3.0 + (shieldLvl * 0.5);
@@ -522,6 +527,7 @@ class DinoGame extends FlameGame
     );
     ground.resetSurface();
     player.reset();
+    clearSpaceInput();
     spawnManager.reset();
     particlePool.clear();
     if (state == GameState.playing && cartReviewRequested) {
@@ -541,6 +547,7 @@ class DinoGame extends FlameGame
     overlays.remove('SettingsDialog');
     ground.resetSurface();
     player.revive();
+    clearSpaceInput();
     spawnManager.clearGroundEntities();
     spawnManager.clearMeteors();
     spawnManager.resumeGroundSpawning();
@@ -559,6 +566,7 @@ class DinoGame extends FlameGame
 
   void gameOver() {
     if (state == GameState.gameOver) return;
+    clearSpaceInput();
     state = GameState.gameOver;
     coinManager.updateHighScore(score.toInt());
     unawaited(coinManager.forceSave());
@@ -570,6 +578,7 @@ class DinoGame extends FlameGame
 
   void pauseGame() {
     if (state == GameState.playing || state == GameState.spaceMode) {
+      clearSpaceInput();
       _stateBeforePause = state;
       state = GameState.paused;
       overlays.add('PauseMenu');
@@ -618,6 +627,7 @@ class DinoGame extends FlameGame
     biomeManager.reset(startingStage: selectedStage);
     ground.resetSurface();
     player.reset();
+    clearSpaceInput();
     spawnManager.reset();
     particlePool.clear();
     AudioManager.playTitleBgm();
@@ -643,6 +653,47 @@ class DinoGame extends FlameGame
   }
 
   // --- Input handling ---
+
+  final Set<int> _spaceRawPointers = <int>{};
+  final Set<int> _spaceTapPointers = <int>{};
+  bool _spacePanHeld = false;
+  bool _spaceKeyHeld = false;
+
+  void setSpacePointerHeld(int pointer, bool held) {
+    if (held) {
+      if (state == GameState.spaceMode &&
+          !menuPanelOpen &&
+          !overlays.isActive('MainMenuOverlay') &&
+          !overlays.isActive('SettingsDialog') &&
+          !overlays.isActive('PauseMenu') &&
+          !overlays.isActive('RunResults')) {
+        _spaceRawPointers.add(pointer);
+      }
+    } else {
+      _spaceRawPointers.remove(pointer);
+    }
+    _syncSpaceThrust();
+  }
+
+  void clearSpaceInput() {
+    _spaceRawPointers.clear();
+    _spaceTapPointers.clear();
+    _spacePanHeld = false;
+    _spaceKeyHeld = false;
+    player.isThrusting = false;
+  }
+
+  void _syncSpaceThrust() {
+    if (state == GameState.spaceMode) {
+      player.isThrusting =
+          _spaceRawPointers.isNotEmpty ||
+          _spaceTapPointers.isNotEmpty ||
+          _spacePanHeld ||
+          _spaceKeyHeld;
+    } else {
+      player.isThrusting = false;
+    }
+  }
 
   @override
   void onTapDown(TapDownEvent event) {
@@ -670,18 +721,35 @@ class DinoGame extends FlameGame
       return;
     }
 
+    if (state == GameState.spaceMode) {
+      _spaceTapPointers.add(event.pointerId);
+      _syncSpaceThrust();
+      return;
+    }
+
     _handleInputStart();
   }
 
   @override
   void onTapUp(TapUpEvent event) {
     super.onTapUp(event);
+    _spaceTapPointers.remove(event.pointerId);
+    if (state == GameState.spaceMode) {
+      _syncSpaceThrust();
+      return;
+    }
     _handleInputEnd();
   }
 
   @override
   void onTapCancel(TapCancelEvent event) {
     super.onTapCancel(event);
+    _spaceTapPointers.remove(event.pointerId);
+    if (state == GameState.spaceMode) {
+      // Keep holding thrust active if another pointer or pan drag is still held!
+      _syncSpaceThrust();
+      return;
+    }
     _handleInputEnd();
   }
 
@@ -693,20 +761,23 @@ class DinoGame extends FlameGame
     super.onPanStart(info);
     _swipeDelta.setZero();
     _swipeTriggered = false;
+    if (state == GameState.spaceMode &&
+        !menuPanelOpen &&
+        !overlays.isActive('SettingsDialog') &&
+        !overlays.isActive('PauseMenu')) {
+      _spacePanHeld = true;
+      _syncSpaceThrust();
+    }
   }
 
   @override
   void onPanUpdate(DragUpdateInfo info) {
     if (state == GameState.spaceMode) {
-      // Horizontal + vertical drag for mobile coin collection
+      _spacePanHeld = true;
+      _syncSpaceThrust();
+      // Smooth horizontal steering while holding screen; vertical thrust stays active!
       final scale = (camera.viewport as FullscreenGameViewport).scale;
       player.targetX += info.delta.global.x / scale.x;
-      player.position.y += info.delta.global.y / scale.y;
-      // Clamp to screen
-      player.position.y = player.position.y.clamp(
-        0,
-        size.y - player.size.y * player.scale.y - 20,
-      );
       return;
     }
     if (state == GameState.playing && !_swipeTriggered) {
@@ -727,6 +798,20 @@ class DinoGame extends FlameGame
   }
 
   @override
+  void onPanEnd(DragEndInfo info) {
+    super.onPanEnd(info);
+    _spacePanHeld = false;
+    _syncSpaceThrust();
+  }
+
+  @override
+  void onPanCancel() {
+    super.onPanCancel();
+    _spacePanHeld = false;
+    _syncSpaceThrust();
+  }
+
+  @override
   KeyEventResult onKeyEvent(
     KeyEvent event,
     Set<LogicalKeyboardKey> keysPressed,
@@ -743,7 +828,12 @@ class DinoGame extends FlameGame
       }
       if (event.logicalKey == LogicalKeyboardKey.space ||
           event.logicalKey == LogicalKeyboardKey.arrowUp) {
-        _handleInputStart();
+        if (state == GameState.spaceMode) {
+          _spaceKeyHeld = true;
+          _syncSpaceThrust();
+        } else {
+          _handleInputStart();
+        }
         return KeyEventResult.handled;
       }
       if (event.logicalKey == LogicalKeyboardKey.arrowDown ||
@@ -769,7 +859,12 @@ class DinoGame extends FlameGame
     } else if (event is KeyUpEvent) {
       if (event.logicalKey == LogicalKeyboardKey.space ||
           event.logicalKey == LogicalKeyboardKey.arrowUp) {
-        _handleInputEnd();
+        _spaceKeyHeld = false;
+        if (state == GameState.spaceMode) {
+          _syncSpaceThrust();
+        } else {
+          _handleInputEnd();
+        }
         return KeyEventResult.handled;
       }
       if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
@@ -794,7 +889,7 @@ class DinoGame extends FlameGame
         player.jump();
         break;
       case GameState.spaceMode:
-        player.isThrusting = true;
+        _syncSpaceThrust();
         break;
       case GameState.paused:
         break;
@@ -803,7 +898,7 @@ class DinoGame extends FlameGame
 
   void _handleInputEnd() {
     if (state == GameState.spaceMode) {
-      player.isThrusting = false;
+      _syncSpaceThrust();
     } else if (state == GameState.playing) {
       player.onJumpRelease();
     }

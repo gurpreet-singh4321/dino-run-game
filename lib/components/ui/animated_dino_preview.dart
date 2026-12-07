@@ -38,10 +38,12 @@ class _AnimatedDinoPreviewState extends State<AnimatedDinoPreview>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     skin.cosmetics = widget.template.cosmetics;
+    skin.coatId = widget.template.coatId;
     ticker = createTicker((elapsed) {
       final dt = (elapsed - previous).inMicroseconds / 1e6;
       previous = elapsed;
       skin.cosmetics = widget.template.cosmetics;
+      skin.coatId = widget.template.coatId;
       if (skin is NewDinoSkin) {
         (skin as NewDinoSkin).motion.driving = widget.cartSkinId != null;
       }
@@ -90,6 +92,7 @@ class _AnimatedDinoPreviewState extends State<AnimatedDinoPreview>
   void didUpdateWidget(covariant AnimatedDinoPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
     skin.cosmetics = widget.template.cosmetics;
+    skin.coatId = widget.template.coatId;
     if (oldWidget.equipReaction != widget.equipReaction &&
         !_quiet && skin is NewDinoSkin) {
       (skin as NewDinoSkin).motion.idleTime = 12.4;

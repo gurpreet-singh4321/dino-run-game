@@ -21,6 +21,7 @@ abstract class CharacterSkin {
       required double velocityY, required bool grounded,
       bool idle = false, bool space = false, double characterWidth = 80}) => update(dt);
   List<CosmeticItem> cosmetics = const [];
+  String coatId = 'sunny_gold';
   CosmeticFit get cosmeticFit => const CosmeticFit();
   CosmeticFit cosmeticFitFor(Size size) => cosmeticFit;
 

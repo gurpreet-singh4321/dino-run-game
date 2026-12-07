@@ -12,6 +12,7 @@ import 'package:dino_run_epochs/game/game_state.dart';
 import 'package:dino_run_epochs/game/biome_manager.dart';
 import 'package:dino_run_epochs/components/player.dart';
 import 'package:dino_run_epochs/components/ground.dart';
+import 'package:dino_run_epochs/components/platform_block.dart';
 import 'package:dino_run_epochs/components/collectible.dart';
 import 'package:dino_run_epochs/components/falling_stone.dart';
 import 'package:dino_run_epochs/components/obstacle.dart';
@@ -785,6 +786,46 @@ void main() {
         expect(game.state, GameState.playing);
         expect(game.player.inSpaceMode, isFalse);
         expect(game.player.lives, 3);
+      }
+    },
+  );
+
+  test(
+    'Space mode lifts Dino cleanly from bottom while pointer is held & platform coins center evenly',
+    () async {
+      game.enterSpaceMode();
+      game.spacePhase = SpacePhase.coinRain;
+      final floorY = game.size.y - game.player.size.y * game.player.scale.y - 25.0;
+      game.player.position.y = floorY;
+      game.player.velocityY = 0;
+
+      game.setSpacePointerHeld(1, true);
+      expect(game.player.isThrusting, isTrue);
+      for (var i = 0; i < 30; i++) {
+        game.update(1 / 60);
+      }
+      expect(game.player.position.y, lessThan(floorY - 40.0));
+      game.setSpacePointerHeld(1, false);
+      expect(game.player.isThrusting, isFalse);
+
+      // Platform coins stay strictly inside each platform bounds without right overhang.
+      game.startGame();
+      game.spawnManager.platformTimer = 0;
+      game.update(1 / 60);
+      await game.ready();
+      final plats = game.world.children.whereType<PlatformBlock>().toList();
+      final coins = game.world.children.whereType<Collectible>().toList();
+      expect(plats, isNotEmpty);
+      expect(coins, isNotEmpty);
+      for (final p in plats) {
+        final over = coins
+            .where((c) => c.position.x + 21 >= p.position.x && c.position.x + 21 <= p.position.x + p.size.x)
+            .toList();
+        if (over.isEmpty) continue;
+        for (final c in over) {
+          expect(c.position.x, greaterThanOrEqualTo(p.position.x));
+          expect(c.position.x + c.size.x, lessThanOrEqualTo(p.position.x + p.size.x));
+        }
       }
     },
   );

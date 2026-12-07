@@ -75,7 +75,7 @@ class Collectible extends PositionComponent
   }
 
   @override
-  Future<void> onLoad() async {
+  void onLoad() {
     resetCollectible();
     // Only active actors (Dino) should collide with pickups, never other coins.
     add(CircleHitbox(radius: 21, collisionType: CollisionType.passive));

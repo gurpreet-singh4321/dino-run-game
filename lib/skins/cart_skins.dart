@@ -9,10 +9,13 @@ class CartSkin {
 
 class CartSkinCatalog {
   static const items = [
-    CartSkin('fossil_rover', 'Fossil Rover', 0),
-    CartSkin('lagoon_rover', 'Lagoon finish', 350, Color(0xFF8FE3DC)),
-    CartSkin('sunset_rover', 'Sunset finish', 350, Color(0xFFFFB0A0)),
+    CartSkin('fossil_rover', 'Fossil Cart', 0),
+    CartSkin('lagoon_rover', 'Aqua Skiff', 350, Color(0xFF8FE3DC)),
+    CartSkin('sunset_rover', 'Dune Buggy', 350, Color(0xFFFFB0A0)),
+    CartSkin('dino_hovercraft', 'Hovercraft', 450, Color(0xFF9DF2FF)),
+    CartSkin('steam_loco', 'Steam Express', 520, Color(0xFFFFCF7A)),
   ];
+
   static CartSkin? find(String id) {
     for (final item in items) {
       if (item.id == id) return item;

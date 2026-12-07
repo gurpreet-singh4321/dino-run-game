@@ -53,6 +53,9 @@ class _FlameBgmBackend implements BgmBackend {
 class AudioManager {
   static bool _initialized = false;
   static double _currentVolume = 0.6;
+  static bool _musicEnabled = true;
+  static bool _gameSfxEnabled = true;
+  static bool _hudSoundsEnabled = true;
   static _BgmMode _mode = _BgmMode.none;
   static String? _currentTrack;
   static bool _currentLoop = false;
@@ -71,6 +74,9 @@ class AudioManager {
   static void Function(String fileName, double volume)? sfxHandlerForTest;
 
   static double get volume => _currentVolume;
+  static bool get musicEnabled => _musicEnabled;
+  static bool get gameSfxEnabled => _gameSfxEnabled;
+  static bool get hudSoundsEnabled => _hudSoundsEnabled;
   @visibleForTesting
   static bool get isPausedForTest => _paused;
   @visibleForTesting
@@ -94,6 +100,9 @@ class AudioManager {
     _bgmPlayer = null;
     _initialized = false;
     _currentVolume = initialVolume;
+    _musicEnabled = true;
+    _gameSfxEnabled = true;
+    _hudSoundsEnabled = true;
     _mode = _BgmMode.none;
     _currentTrack = null;
     _currentLoop = false;
@@ -154,13 +163,38 @@ class AudioManager {
         await _bgmPlayer?.setVolume(_currentVolume);
         if (prev <= 0 &&
             _currentVolume > 0 &&
+            _musicEnabled &&
             !_paused &&
             _mode != _BgmMode.none &&
             _bgmPlayer?.state != PlayerState.playing) {
           await _recoverPlayback();
+        } else if (_currentVolume <= 0 &&
+            _bgmPlayer?.state == PlayerState.playing) {
+          await _bgmPlayer?.pause();
         }
       } catch (_) {}
     });
+  }
+
+  static void setChannelToggles({
+    bool? musicEnabled,
+    bool? gameSfxEnabled,
+    bool? hudSoundsEnabled,
+  }) {
+    if (musicEnabled != null && musicEnabled != _musicEnabled) {
+      _musicEnabled = musicEnabled;
+      _enqueue(() async {
+        try {
+          if (!_musicEnabled) {
+            await _bgmPlayer?.pause();
+          } else if (_currentVolume > 0 && !_paused && _mode != _BgmMode.none) {
+            await _recoverPlayback();
+          }
+        } catch (_) {}
+      });
+    }
+    if (gameSfxEnabled != null) _gameSfxEnabled = gameSfxEnabled;
+    if (hudSoundsEnabled != null) _hudSoundsEnabled = hudSoundsEnabled;
   }
 
   static Future<void> _startTrack(
@@ -168,7 +202,12 @@ class AudioManager {
     required bool loop,
     required int generation,
   }) async {
-    if (_currentVolume <= 0 || _paused || generation != _generation) return;
+    if (_currentVolume <= 0 ||
+        !_musicEnabled ||
+        _paused ||
+        generation != _generation) {
+      return;
+    }
     await _ensureBackend();
     final player = _bgmPlayer;
     if (player == null || generation != _generation || _paused) return;
@@ -216,7 +255,12 @@ class AudioManager {
   }
 
   static Future<void> _recoverPlayback() async {
-    if (_currentVolume <= 0 || _paused || _mode == _BgmMode.none) return;
+    if (_currentVolume <= 0 ||
+        !_musicEnabled ||
+        _paused ||
+        _mode == _BgmMode.none) {
+      return;
+    }
     await _ensureBackend();
     final player = _bgmPlayer;
     if (player == null) return;
@@ -285,7 +329,10 @@ class AudioManager {
 
   /// Ensures active BGM plays/resumes on user gesture unless intentionally paused.
   static Future<void> ensureAudioPlaying() {
-    if (_currentVolume <= 0 || _paused || _mode == _BgmMode.none) {
+    if (_currentVolume <= 0 ||
+        !_musicEnabled ||
+        _paused ||
+        _mode == _BgmMode.none) {
       return Future<void>.value();
     }
     if (_bgmPlayer?.state == PlayerState.playing && _hasLoadedSource) {
@@ -304,7 +351,7 @@ class AudioManager {
 
   static Future<void> resumeBgm() {
     _paused = false;
-    if (_currentVolume <= 0 || _mode == _BgmMode.none) {
+    if (_currentVolume <= 0 || !_musicEnabled || _mode == _BgmMode.none) {
       return Future<void>.value();
     }
     return _enqueue(_recoverPlayback);
@@ -330,8 +377,11 @@ class AudioManager {
     String fileName, {
     double volumeScale = 1.0,
     int cooldownMs = 0,
+    bool isHud = false,
   }) {
     if (_currentVolume <= 0) return;
+    if (isHud && !_hudSoundsEnabled) return;
+    if (!isHud && !_gameSfxEnabled) return;
     if (cooldownMs > 0) {
       final now = DateTime.now().millisecondsSinceEpoch;
       final prev = _lastSfxMs[fileName];
@@ -352,7 +402,7 @@ class AudioManager {
 
   static void playButton() {
     ensureAudioPlaying();
-    _playSfx('sfx_button.wav', volumeScale: 0.75, cooldownMs: 40);
+    _playSfx('sfx_button.wav', volumeScale: 0.75, cooldownMs: 40, isHud: true);
     SettingsManager.triggerVibration(duration: 15);
   }
 
@@ -430,17 +480,17 @@ class AudioManager {
 
   static void playUpgrade() {
     ensureAudioPlaying();
-    _playSfx('sfx_upgrade.wav', volumeScale: 0.90, cooldownMs: 80);
+    _playSfx('sfx_upgrade.wav', volumeScale: 0.90, cooldownMs: 80, isHud: true);
     SettingsManager.triggerVibration(duration: 40);
   }
 
   static void playBiomeSting() {
-    _playSfx('biome_sting.wav', volumeScale: 1.0, cooldownMs: 250);
+    _playSfx('biome_sting.wav', volumeScale: 1.0, cooldownMs: 250, isHud: true);
     SettingsManager.triggerVibration(duration: 40);
   }
 
   static void playMilestoneChime() {
-    _playSfx('milestone_chime.wav', volumeScale: 1.0, cooldownMs: 150);
+    _playSfx('milestone_chime.wav', volumeScale: 1.0, cooldownMs: 150, isHud: true);
     SettingsManager.triggerVibration(duration: 25);
   }
 

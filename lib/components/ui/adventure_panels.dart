@@ -6,6 +6,8 @@ import '../../game/dino_game.dart';
 import '../../managers/audio_manager.dart';
 import '../../skins/cart_skins.dart';
 import '../../skins/cosmetics.dart';
+import '../../skins/dino_coats.dart';
+import '../../skins/new_dino_skin.dart';
 import '../../skins/skin_registry.dart';
 import '../../utils/boot_preview_cache.dart';
 import '../../utils/cart_art.dart';
@@ -165,6 +167,7 @@ class _AdventureWardrobeState extends State<AdventureWardrobe> {
   int tab = 0, equipReaction = 0;
   CosmeticSlot slot = CosmeticSlot.head;
   late String selected;
+  late String coatSelected;
   late String cartSelected;
 
   @override
@@ -174,7 +177,17 @@ class _AdventureWardrobeState extends State<AdventureWardrobe> {
     selected =
         wallet.equippedCosmetics[slot] ??
         CosmeticCatalog.items.firstWhere((i) => i.slot == slot).id;
+    coatSelected = wallet.equippedCoat;
     cartSelected = wallet.equippedCartSkin;
+  }
+
+  void _ensureCoatReady(String id) {
+    if (!NewDinoSkin.hasCachedRig || NewDinoSkin.isCoatBaked(id)) return;
+    unawaited(
+      NewDinoSkin.ensureCoatBaked(id).then((_) {
+        if (mounted) setState(() {});
+      }),
+    );
   }
 
   Future<void> act(BuildContext context, {required bool owned, required bool equipped}) async {
@@ -182,19 +195,40 @@ class _AdventureWardrobeState extends State<AdventureWardrobe> {
     setState(() => busy = true);
     final wallet = widget.game.coinManager;
     try {
-      final ok = tab == 1
-        ? (owned ? await wallet.equipCartSkin(cartSelected) : await wallet.purchaseCartSkin(cartSelected))
-        : (owned ? await wallet.equipCosmetic(selected) : await wallet.purchaseCosmetic(selected));
-      if (owned && ok) {
+      final ok = switch (tab) {
+        1 => owned
+            ? await wallet.equipCoat(coatSelected)
+            : (await wallet.purchaseCoat(coatSelected) &&
+                await wallet.equipCoat(coatSelected)),
+        2 => owned
+            ? await wallet.equipCartSkin(cartSelected)
+            : (await wallet.purchaseCartSkin(cartSelected) &&
+                await wallet.equipCartSkin(cartSelected)),
+        _ => owned
+            ? await wallet.equipCosmetic(selected)
+            : (await wallet.purchaseCosmetic(selected) &&
+                await wallet.equipCosmetic(selected)),
+      };
+      if (ok) {
+        if (tab == 1) {
+          if (NewDinoSkin.hasCachedRig) {
+            await NewDinoSkin.ensureCoatBaked(wallet.equippedCoat);
+          }
+          SkinRegistry.setCoatId(wallet.equippedCoat);
+        } else if (tab == 0) {
+          SkinRegistry.setCosmetics(wallet.equippedCosmetics.values);
+        }
         if (mounted) setState(() => equipReaction++);
-        SkinRegistry.setCosmetics(wallet.equippedCosmetics.values);
-        if (tab == 0) {
+        if (tab != 2) {
           unawaited(cacheBootStagePreview(SkinRegistry.defaultSkin));
         }
       }
       if (context.mounted) {
         if (ok) {
-          _celebrate(context, owned ? 'Equipped for your next adventure' : 'Unlocked! Equip when you are ready.');
+          _celebrate(
+            context,
+            owned ? 'Equipped for your next adventure' : 'Unlocked & equipped!',
+          );
         } else {
           showAdventureToast(context, 'Could not unlock this item');
         }
@@ -221,14 +255,28 @@ class _AdventureWardrobeState extends State<AdventureWardrobe> {
   Widget build(BuildContext context) {
     final wallet = widget.game.coinManager;
     final cart = CartSkinCatalog.find(cartSelected)!;
+    final coat = DinoCoatCatalog.find(coatSelected) ?? DinoCoatCatalog.fallback;
     final item = CosmeticCatalog.find(selected)!;
-    final owned = tab == 1 ? wallet.ownsCartSkin(cart.id) : wallet.ownsCosmetic(item.id);
-    final equipped = tab == 1 ? wallet.equippedCartSkin == cart.id : wallet.equippedCosmetics[item.slot] == item.id;
-    final price = tab == 1 ? cart.price : item.price;
+    final owned = switch (tab) {
+      1 => wallet.ownsCoat(coat.id),
+      2 => wallet.ownsCartSkin(cart.id),
+      _ => wallet.ownsCosmetic(item.id),
+    };
+    final equipped = switch (tab) {
+      1 => wallet.equippedCoat == coat.id,
+      2 => wallet.equippedCartSkin == cart.id,
+      _ => wallet.equippedCosmetics[item.slot] == item.id,
+    };
+    final price = switch (tab) {
+      1 => coat.price,
+      2 => cart.price,
+      _ => item.price,
+    };
     final preview = SkinRegistry.createInstance('new_dino');
     final outfit = Map<CosmeticSlot, String>.from(wallet.equippedCosmetics);
     if (tab == 0) outfit[item.slot] = item.id;
     preview.cosmetics = outfit.values.map((id) => CosmeticCatalog.find(id)!).toList();
+    preview.coatId = tab == 1 ? coat.id : wallet.equippedCoat;
     final tabs = LayoutBuilder(builder: (context, tabBounds) {
       final pill = Container(
         height: 48,
@@ -244,7 +292,7 @@ class _AdventureWardrobeState extends State<AdventureWardrobe> {
           boxShadow: const [BoxShadow(color: Color(0x20FFFFFF), offset: Offset(0, 1))],
         ),
         child: Row(children: [
-          for (final entry in [(0, 'Outfits'), (1, 'Carts')])
+          for (final entry in [(0, 'Outfits'), (1, 'Coats'), (2, 'Carts')])
             Expanded(child: Semantics(button: true, selected: tab == entry.$1, child: AnimatedContainer(
               duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 160),
               decoration: BoxDecoration(
@@ -269,11 +317,12 @@ class _AdventureWardrobeState extends State<AdventureWardrobe> {
                       ? null
                       : () {
                           AudioManager.playButton();
+                          if (entry.$1 == 1) _ensureCoatReady(coatSelected);
                           setState(() => tab = entry.$1);
                         },
                   child: Center(
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
                         child: Text(entry.$2, textAlign: TextAlign.center, style: TextStyle(
@@ -291,26 +340,65 @@ class _AdventureWardrobeState extends State<AdventureWardrobe> {
       );
       return tabBounds.maxWidth > 320 ? Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 340), child: pill)) : pill;
     });
-    final action = Builder(builder: (localContext) => SizedBox(width: double.infinity,
-      child: FilledButton(
-        onPressed: busy || equipped || (!owned && wallet.coins < price) ? null : () => act(localContext, owned: owned, equipped: equipped),
-        child: Text(busy ? 'Saving…' : equipped ? 'Equipped' : owned ? 'Equip'
-          : wallet.coins < price ? 'Need ${price - wallet.coins} more coins' : 'Unlock · $price coins',
-          maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center),
-      )));
+    final canTakeOff = tab == 0 && equipped;
+    final action = Builder(
+      builder: (localContext) => SizedBox(
+        width: double.infinity,
+        child: canTakeOff
+            ? OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: const Color(0xFFFFF2D6),
+                  foregroundColor: MenuPalette.terracotta,
+                  side: const BorderSide(color: Color(0xFFC25831), width: 1.8),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                onPressed: busy ? null : () => takeOff(item.slot),
+                child: Text(
+                  busy ? 'Saving…' : 'Take off',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontFamily: 'Fredoka',
+                    fontWeight: FontWeight.w700,
+                    fontSize: 16,
+                  ),
+                ),
+              )
+            : FilledButton(
+                onPressed: busy || equipped || (!owned && wallet.coins < price)
+                    ? null
+                    : () => act(localContext, owned: owned, equipped: equipped),
+                child: Text(
+                  busy
+                      ? 'Saving…'
+                      : equipped
+                      ? 'Equipped'
+                      : owned
+                      ? 'Equip'
+                      : wallet.coins < price
+                      ? 'Need ${price - wallet.coins} more coins'
+                      : 'Unlock · $price coins',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                ),
+              ),
+      ),
+    );
     return AdventurePanel(
       title: 'Workshop', subtitle: 'Try it on. Make it yours.', accent: MenuPalette.terracotta,
       symbol: MenuSymbol.wardrobe, stage: widget.game.biomeManager.currentStage, coins: wallet.coins,
       child: LayoutBuilder(builder: (context, bounds) {
         final compact = bounds.maxHeight < 300 || bounds.maxWidth < 660;
         final stage = widget.game.biomeManager.currentStage;
-        final hasEquippedSlot =
-            tab == 0 && wallet.equippedCosmetics.containsKey(item.slot);
         final previewArt = Expanded(child: LayoutBuilder(builder: (context, box) {
           final padBottom = compact ? 10.0 : 18.0;
           final availableH = math.max(56.0, box.maxHeight - padBottom);
-          final height = math.min(availableH, box.maxWidth * (tab == 1 && !compact ? 1.0 : 1.18));
-          final width = tab == 1 && !compact
+          final height = math.min(availableH, box.maxWidth * (tab == 2 && !compact ? 1.0 : 1.18));
+          final width = tab == 2 && !compact
               ? math.min(box.maxWidth, height * 1.1)
               : height / 1.2;
           final ledgeHeight = (height * .26).clamp(22.0, 68.0);
@@ -339,7 +427,7 @@ class _AdventureWardrobeState extends State<AdventureWardrobe> {
                       child: AnimatedDinoPreview(
                         template: preview,
                         equipReaction: equipReaction,
-                        cartSkinId: tab == 1 ? cart.id : null,
+                        cartSkinId: tab == 2 ? cart.id : null,
                       ),
                     ),
                   ],
@@ -348,42 +436,21 @@ class _AdventureWardrobeState extends State<AdventureWardrobe> {
             ),
           );
         }));
-        final takeOffButton = SizedBox(
-          height: compact ? 32 : 36,
-          child: OutlinedButton(
-            style: OutlinedButton.styleFrom(
-              backgroundColor: const Color(0xFFFFF2D6),
-              foregroundColor: MenuPalette.terracotta,
-              disabledForegroundColor: MenuPalette.muted,
-              side: const BorderSide(color: Color(0xFFC25831), width: 1.5),
-              padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 16, vertical: 4),
-              minimumSize: Size(0, compact ? 32 : 36),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            ),
-            onPressed: busy ? null : () => takeOff(item.slot),
-            child: Text(
-              'Take off',
-              style: TextStyle(
-                fontFamily: 'Fredoka',
-                fontSize: compact ? 12.5 : 13.5,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        );
         final previewMeta = Column(mainAxisSize: MainAxisSize.min, children: [
-          Text(tab == 1 ? cart.name : item.name, textAlign: TextAlign.center,
+          Text(
+            switch (tab) {
+              1 => coat.name,
+              2 => cart.name,
+              _ => item.name,
+            },
+            textAlign: TextAlign.center,
             style: TextStyle(fontFamily: 'Fredoka', fontSize: compact ? 14 : 16, fontWeight: FontWeight.w700, color: MenuPalette.ink),
             maxLines: 1, overflow: TextOverflow.ellipsis),
-          if (!compact && tab == 1) const Padding(
+          if (!compact && tab == 2) const Padding(
             padding: EdgeInsets.only(top: 2),
-            child: Text('Smashes 3 objects.\nSkins change appearance.',
+            child: Text('Smashes 3 objects.\nSkins change vehicle.',
               textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: MenuPalette.muted)),
           ),
-          if (hasEquippedSlot) ...[
-            SizedBox(height: compact ? 4 : 6),
-            takeOffButton,
-          ],
         ]);
         final showcaseCard = Container(
           decoration: BoxDecoration(
@@ -465,7 +532,7 @@ class _AdventureWardrobeState extends State<AdventureWardrobe> {
                 )))),
           ])),
           Expanded(child: _WorkshopShelf(
-            key: ValueKey('$tab-${slot.name}'),
+            key: ValueKey('$tab-${tab == 0 ? slot.name : ''}'),
             compact: compact,
             children: [
               if (tab == 0) for (final candidate in CosmeticCatalog.items.where((i) => i.slot == slot))
@@ -474,7 +541,16 @@ class _AdventureWardrobeState extends State<AdventureWardrobe> {
                   selected: selected == candidate.id,
                   art: CustomPaint(painter: _AccessoryArt(candidate)),
                   onTap: busy ? null : () => setState(() => selected = candidate.id)),
-              if (tab == 1) for (final candidate in CartSkinCatalog.items)
+              if (tab == 1) for (final candidate in DinoCoatCatalog.items)
+                _WorkshopChoice(name: candidate.name,
+                  detail: wallet.ownsCoat(candidate.id) ? 'Owned' : '${candidate.price} coins',
+                  selected: coatSelected == candidate.id,
+                  art: CustomPaint(painter: _CoatSwatchArt(candidate)),
+                  onTap: busy ? null : () {
+                    _ensureCoatReady(candidate.id);
+                    setState(() => coatSelected = candidate.id);
+                  }),
+              if (tab == 2) for (final candidate in CartSkinCatalog.items)
                 _WorkshopChoice(name: candidate.name,
                   detail: wallet.ownsCartSkin(candidate.id) ? 'Owned' : '${candidate.price} coins',
                   selected: cartSelected == candidate.id,
@@ -986,6 +1062,76 @@ class _AccessoryArt extends CustomPainter {
   }
   @override
   bool shouldRepaint(_AccessoryArt old) => old.item.id != item.id;
+}
+
+class _CoatSwatchArt extends CustomPainter {
+  final DinoCoat coat;
+  _CoatSwatchArt(this.coat);
+  @override
+  void paint(Canvas c, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+    final side = math.min(size.width, size.height);
+    final cx = size.width / 2;
+    final cy = size.height / 2 + side * 0.04;
+    final rx = side * 0.30;
+    final ry = side * 0.36;
+    c.drawOval(
+      Rect.fromCenter(center: Offset(cx, cy + ry * 0.92), width: rx * 1.9, height: ry * 0.45),
+      Paint()..color = const Color(0x284A3012),
+    );
+    // Cute dragon scale crest spikes along the top left rim of the coat egg.
+    final spikeHue = coat.remapColor(const Color(0xFFFF6D1F));
+    for (int i = 0; i < 3; i++) {
+      final a = -2.1 + i * 0.55;
+      final bx = cx + math.cos(a) * rx * 0.92;
+      final by = cy + math.sin(a) * ry * 0.92;
+      final tipX = cx + math.cos(a) * rx * 1.24;
+      final tipY = cy + math.sin(a) * ry * 1.22;
+      final p = Path()
+        ..moveTo(bx - math.sin(a) * 3.5, by + math.cos(a) * 3.5)
+        ..lineTo(tipX, tipY)
+        ..lineTo(bx + math.sin(a) * 3.5, by - math.cos(a) * 3.5)
+        ..close();
+      c.drawPath(p, Paint()..color = spikeHue);
+    }
+    final eggRect = Rect.fromCenter(center: Offset(cx, cy), width: rx * 2, height: ry * 2);
+    final egg = Path()
+      ..moveTo(cx, cy - ry)
+      ..cubicTo(cx + rx * 0.85, cy - ry * 0.72, cx + rx * 1.05, cy + ry * 0.52, cx, cy + ry)
+      ..cubicTo(cx - rx * 1.05, cy + ry * 0.52, cx - rx * 0.85, cy - ry * 0.72, cx, cy - ry)
+      ..close();
+    c.drawPath(
+      egg,
+      Paint()
+        ..shader = RadialGradient(
+          center: const Alignment(-0.35, -0.45),
+          radius: 1.05,
+          colors: [coat.highlightColor, coat.primaryColor, coat.shadowColor],
+          stops: const [0.0, 0.55, 1.0],
+        ).createShader(eggRect),
+    );
+    // Warm cream belly patch & glossy specular arc.
+    c.save();
+    c.clipPath(egg);
+    c.drawOval(
+      Rect.fromCenter(center: Offset(cx + rx * 0.12, cy + ry * 0.45), width: rx * 1.3, height: ry * 0.95),
+      Paint()..color = coat.bellyTintColor.withValues(alpha: 0.72),
+    );
+    c.restore();
+    c.drawPath(
+      egg,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6
+        ..color = const Color(0xFF422914),
+    );
+    c.drawOval(
+      Rect.fromCenter(center: Offset(cx - rx * 0.34, cy - ry * 0.36), width: rx * 0.36, height: ry * 0.22),
+      Paint()..color = const Color(0xBBFFFFFF),
+    );
+  }
+  @override
+  bool shouldRepaint(_CoatSwatchArt old) => old.coat.id != coat.id;
 }
 
 class _BoostArt extends CustomPainter {

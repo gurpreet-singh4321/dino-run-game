@@ -710,7 +710,18 @@ class _GamePlayScreenState extends State<GamePlayScreen> {
   Widget build(BuildContext context) {
     _game.updateSafePadding(MediaQuery.paddingOf(context));
     return Listener(
-      onPointerDown: (_) => AudioManager.ensureAudioPlaying(),
+      onPointerDown: (event) {
+        AudioManager.ensureAudioPlaying();
+        final point = _game.canvasToPlayfield(
+          Vector2(event.localPosition.dx, event.localPosition.dy),
+        );
+        if (!_game.isPauseArea(point)) {
+          _game.setSpacePointerHeld(event.pointer, true);
+        }
+      },
+      onPointerUp: (event) => _game.setSpacePointerHeld(event.pointer, false),
+      onPointerCancel: (event) =>
+          _game.setSpacePointerHeld(event.pointer, false),
       child: Scaffold(
         body: PopScope(
           canPop: false,

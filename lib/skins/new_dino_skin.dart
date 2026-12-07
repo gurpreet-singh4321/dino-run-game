@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui';
 import 'package:flame/flame.dart';
 import 'cosmetics.dart';
+import 'dino_coats.dart';
 import 'dino_motion.dart';
 import 'dino_shoe.dart';
 import 'skin.dart';
@@ -20,7 +23,7 @@ class NewDinoSkin extends CharacterSkin {
   @override
   int get price => 0;
   @override
-  Color get primaryColor => const Color(0xFFFFC83D);
+  Color get primaryColor => _coat.primaryColor;
   @override
   bool get hasArticulatedMotion => true;
   @override
@@ -31,8 +34,11 @@ class NewDinoSkin extends CharacterSkin {
     scale: .88,
   );
 
-  static Image? _dressedTorsoImage;
-  static Image? _mouthCoverImage;
+  static final Map<String, Image> _coatRigImages = {};
+  static final Map<String, Image> _coatDressedTorsoImages = {};
+  static final Map<String, Image> _coatMouthCoverImages = {};
+  static final Map<String, _CoatLegPalette> _coatLegPalettes = {};
+  static final Map<String, Future<void>> _coatBakePending = {};
   static const Rect _mouthPatchRect = Rect.fromLTWH(64.5, 45.2, 22.0, 12.2);
   static final Picture _starterBandanaPic = _recordStarterBandana();
   static final Picture _headCastShadowPic = _recordHeadCastShadow();
@@ -44,89 +50,156 @@ class NewDinoSkin extends CharacterSkin {
   static final Path _eyelidClipPath = Path()
     ..addOval(const Rect.fromLTWH(55.2, 25.0, 17.8, 18.0));
 
-  static Future<void> preload() async {
-    await Flame.images.load('new_dino_rig.png');
-    if (_dressedTorsoImage == null) {
-      // Bake at 8x (360x352) to preserve the full 379x380 atlas detail and
-      // keep vector vest/belt edges crisp on high-DPI & main-menu hero sizes.
-      const scale = 8.0;
-      final recorder = PictureRecorder();
-      final canvas = Canvas(recorder);
-      canvas.save();
-      canvas.scale(scale, scale);
-      canvas.translate(-35, -53);
-      final rig = Flame.images.fromCache('new_dino_rig.png');
-      canvas.drawImageRect(
-        rig,
-        _regions[1],
-        const Rect.fromLTWH(35, 53, 45, 44),
-        Paint()
-          ..filterQuality = FilterQuality.high
-          ..isAntiAlias = true,
-      );
-      _drawDefaultCostume(canvas, 0, 0);
-      canvas.restore();
-      final picture = recorder.endRecording();
-      try {
-        _dressedTorsoImage = await picture.toImage(
-          (45 * scale).round(),
-          (44 * scale).round(),
-        );
-      } finally {
-        picture.dispose();
-      }
+  DinoCoat get _coat =>
+      DinoCoatCatalog.find(coatId) ?? DinoCoatCatalog.fallback;
+
+  /// Only switches vector legs/tints to a coat once its rig sheet is baked so
+  /// legs never turn frost/nebula colored before the head and torso finish.
+  DinoCoat get _renderCoat {
+    final target = _coat;
+    if (target.isDefault || isCoatBaked(target.id)) return target;
+    if (!_coatBakePending.containsKey(target.id) && hasCachedRig) {
+      unawaited(ensureCoatBaked(target.id));
     }
-    if (_mouthCoverImage == null) {
-      // Pre-bake feathered skin patch matching new_dino_rig.png cheek/chin shading
-      // around the smile & tooth (x=66..85, y=46..56) so open-mouth yawns and
-      // damage grimaces never show a pale-lemon seam or spill past the chin.
-      const scale = 8.0;
-      final recorder = PictureRecorder();
-      final canvas = Canvas(recorder);
-      canvas.save();
-      canvas.scale(scale, scale);
-      canvas.translate(-_mouthPatchRect.left, -_mouthPatchRect.top);
-      final skinShader = Gradient.linear(
-        const Offset(74, 45.8),
-        const Offset(76, 57.2),
-        const [
-          Color(0xFFFFE917),
-          Color(0xFFFFDE11),
-          Color(0xFFFFCB0D),
-          Color(0xFFFBB309),
-        ],
-        const [0.0, 0.34, 0.70, 1.0],
-      );
-      final coverPaint = Paint()
-        ..shader = skinShader
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.85);
-      // Curved smile arc coverage
-      canvas.drawPath(
-        Path()
-          ..moveTo(66.0, 47.0)
-          ..quadraticBezierTo(75.5, 53.9, 84.4, 49.5),
-        Paint()
-          ..shader = skinShader
-          ..style = PaintingStyle.stroke
-          ..strokeCap = StrokeCap.round
-          ..strokeWidth = 5.0
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.85),
-      );
-      // White fang tooth coverage
-      canvas.drawOval(
-        const Rect.fromLTWH(71.4, 49.0, 8.2, 7.8),
-        coverPaint,
-      );
-      canvas.restore();
-      final picture = recorder.endRecording();
+    return DinoCoatCatalog.fallback;
+  }
+
+  Image? _activeRigImage() {
+    final coat = _renderCoat;
+    final baked = _coatRigImages[coat.id];
+    if (baked != null) return baked;
+    final defaultImg = _coatRigImages['sunny_gold'];
+    if (defaultImg != null) return defaultImg;
+    try {
+      return Flame.images.fromCache('new_dino_rig.png');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> preload({String coatId = 'sunny_gold'}) async {
+    await Flame.images.load('new_dino_rig.png');
+    await ensureCoatBaked('sunny_gold');
+    if (coatId != 'sunny_gold') {
+      await ensureCoatBaked(coatId);
+    }
+  }
+
+  static Future<void> ensureCoatBaked(String coatId) {
+    final coat = DinoCoatCatalog.find(coatId) ?? DinoCoatCatalog.fallback;
+    if (isCoatBaked(coat.id)) {
+      return Future.value();
+    }
+    return _coatBakePending[coat.id] ??= _bakeCoat(coat);
+  }
+
+  static bool isCoatBaked(String coatId) =>
+      _coatDressedTorsoImages.containsKey(coatId) &&
+      _coatMouthCoverImages.containsKey(coatId) &&
+      _coatRigImages.containsKey(coatId);
+
+  static bool get hasCachedRig {
+    try {
+      Flame.images.fromCache('new_dino_rig.png');
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> _bakeCoat(DinoCoat coat) async {
+    try {
+      Image? baseRig;
       try {
-        _mouthCoverImage = await picture.toImage(
-          (_mouthPatchRect.width * scale).round(),
-          (_mouthPatchRect.height * scale).round(),
-        );
-      } finally {
-        picture.dispose();
+        baseRig = Flame.images.fromCache('new_dino_rig.png');
+      } catch (_) {
+        baseRig = await Flame.images.load('new_dino_rig.png');
       }
+      final bakedRig = coat.isDefault
+          ? baseRig
+          : await coat.bakeRigImage(baseRig);
+      _coatRigImages[coat.id] = bakedRig;
+
+      if (!_coatDressedTorsoImages.containsKey(coat.id)) {
+        // Bake at 8x (360x352) to preserve the full 379x380 atlas detail and
+        // keep vector vest/belt edges crisp on high-DPI & main-menu hero sizes.
+        const scale = 8.0;
+        final recorder = PictureRecorder();
+        final canvas = Canvas(recorder);
+        canvas.save();
+        canvas.scale(scale, scale);
+        canvas.translate(-35, -53);
+        canvas.drawImageRect(
+          bakedRig,
+          _regions[1],
+          const Rect.fromLTWH(35, 53, 45, 44),
+          Paint()
+            ..filterQuality = FilterQuality.high
+            ..isAntiAlias = true,
+        );
+        _drawDefaultCostume(canvas, 0, 0);
+        canvas.restore();
+        final picture = recorder.endRecording();
+        try {
+          _coatDressedTorsoImages[coat.id] = await picture.toImage(
+            (45 * scale).round(),
+            (44 * scale).round(),
+          );
+        } finally {
+          picture.dispose();
+        }
+      }
+      if (!_coatMouthCoverImages.containsKey(coat.id)) {
+        // Pre-bake feathered skin patch matching cheek/chin shading around
+        // the smile & tooth (x=66..85, y=46..56) so yawns/grimaces match every coat.
+        const scale = 8.0;
+        final recorder = PictureRecorder();
+        final canvas = Canvas(recorder);
+        canvas.save();
+        canvas.scale(scale, scale);
+        canvas.translate(-_mouthPatchRect.left, -_mouthPatchRect.top);
+        final skinShader = Gradient.linear(
+          const Offset(74, 45.8),
+          const Offset(76, 57.2),
+          [
+            coat.remapColor(const Color(0xFFFFE917)),
+            coat.remapColor(const Color(0xFFFFDE11)),
+            coat.remapColor(const Color(0xFFFFCB0D)),
+            coat.remapColor(const Color(0xFFFBB309)),
+          ],
+          const [0.0, 0.34, 0.70, 1.0],
+        );
+        final coverPaint = Paint()
+          ..shader = skinShader
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.85);
+        canvas.drawPath(
+          Path()
+            ..moveTo(66.0, 47.0)
+            ..quadraticBezierTo(75.5, 53.9, 84.4, 49.5),
+          Paint()
+            ..shader = skinShader
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = 5.0
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.85),
+        );
+        canvas.drawOval(
+          const Rect.fromLTWH(71.4, 49.0, 8.2, 7.8),
+          coverPaint,
+        );
+        canvas.restore();
+        final picture = recorder.endRecording();
+        try {
+          _coatMouthCoverImages[coat.id] = await picture.toImage(
+            (_mouthPatchRect.width * scale).round(),
+            (_mouthPatchRect.height * scale).round(),
+          );
+        } finally {
+          picture.dispose();
+        }
+      }
+    } finally {
+      _coatBakePending.remove(coat.id);
     }
   }
 
@@ -198,13 +271,15 @@ class NewDinoSkin extends CharacterSkin {
     int part,
     Rect destination, {
     bool far = false,
-    Color farTint = const Color(0xFFCC9838),
+    Color? farTint,
   }) {
+    final rig = _activeRigImage();
+    if (rig == null) return;
     _paint.colorFilter = far
-        ? ColorFilter.mode(farTint, BlendMode.modulate)
+        ? ColorFilter.mode(farTint ?? _renderCoat.farTint, BlendMode.modulate)
         : null;
     canvas.drawImageRect(
-      Flame.images.fromCache('new_dino_rig.png'),
+      rig,
       _regions[part],
       destination,
       _paint,
@@ -266,6 +341,11 @@ class NewDinoSkin extends CharacterSkin {
     DinoShoeRenderer.paintBackCollar(c, mount, shoeStyle);
 
     // Paint leg entering inside the collar pocket.
+    final renderCoat = _renderCoat;
+    final legPalette = _coatLegPalettes.putIfAbsent(
+      renderCoat.id,
+      () => _CoatLegPalette.from(renderCoat),
+    );
     c.save();
     c.clipPath(legOutline);
     c.drawPath(
@@ -275,14 +355,7 @@ class NewDinoSkin extends CharacterSkin {
         ..shader = Gradient.linear(
           Offset(hip.dx + 6, hip.dy - 2),
           Offset(ankle.dx - 5, ankle.dy + 6),
-          far
-              ? const [Color(0xFFEBC348), Color(0xFFD59D28), Color(0xFFAF7314)]
-              : const [
-                  Color(0xFFFFEE46),
-                  Color(0xFFFFD818),
-                  Color(0xFFF6A713),
-                  Color(0xFFD97D0C),
-                ],
+          far ? legPalette.farColors : legPalette.nearColors,
           far ? const [0.0, 0.55, 1.0] : const [0.0, 0.40, 0.78, 1.0],
         ),
     );
@@ -309,7 +382,7 @@ class NewDinoSkin extends CharacterSkin {
         ..style = PaintingStyle.stroke
         ..strokeCap = StrokeCap.round
         ..strokeWidth = far ? 1.5 : 2.1
-        ..color = far ? const Color(0x26FFE788) : const Color(0x44FFF9AD),
+        ..color = far ? legPalette.farShin : legPalette.nearShin,
     );
     c.restore();
 
@@ -335,41 +408,44 @@ class NewDinoSkin extends CharacterSkin {
       // the lower forearm & paw clear past the vest.
       c.save();
       c.translate(71.2, 65.8 + motion.bodyY - _chestLift * .55);
-      c.rotate(
-        swing * .42 * motion.run +
-            idleSway -
-            .24 * (1 - motion.drivingMix) -
-            motion.air * .28 -
-            motion.damage * .25 -
-            motion.drivingMix * .28 -
-            motion.yawn * .38 -
-            motion.stretch * .75 -
-            motion.bounce * .45,
-      );
+      final baseFar =
+          swing * .42 * motion.run +
+          idleSway -
+          .24 * (1 - motion.drivingMix) -
+          motion.air * .28 -
+          motion.damage * .25 -
+          motion.drivingMix * .28 -
+          motion.yawn * .38 -
+          motion.stretch * .75 -
+          motion.bounce * .45;
+      final flyFar = 0.25 + motion.spacePitch * 0.25;
+      c.rotate(baseFar * (1 - motion.spaceMix) + flyFar * motion.spaceMix);
       _part(
         c,
         3,
         const Rect.fromLTWH(-9.7, -5.2, 16.8, 25.8),
         far: true,
-        farTint: const Color(0xFFF6D26E),
+        farTint: _renderCoat.farTint,
       );
       c.restore();
       return;
     }
     c.save();
     c.translate(48, 66 + motion.bodyY - _chestLift * .55);
-    c.rotate(
-      swing * .42 * motion.run +
-          idleSway -
-          motion.air * .55 -
-          motion.damage * .7 -
-          motion.drivingMix * 1.3 -
-          motion.yawn * 2.1 -
-          motion.stretch * 1.45 -
-          motion.bounce * .75 -
-          (motion.wave * (2.45 + .25 * math.sin(motion.idleTime * 13)) +
-              motion.wag * math.sin(motion.idleTime * 12) * .35),
-    );
+    final baseNear =
+        swing * .42 * motion.run +
+        idleSway -
+        motion.air * .55 -
+        motion.damage * .7 -
+        motion.drivingMix * 1.3 -
+        motion.yawn * 2.1 -
+        motion.stretch * 1.45 -
+        motion.bounce * .75 -
+        (motion.wave * (2.45 + .25 * math.sin(motion.idleTime * 13)) +
+            motion.wag * math.sin(motion.idleTime * 12) * .35);
+    final supermanArm =
+        -2.85 + motion.spacePitch * 0.35 + math.sin(motion.time * 6.5) * 0.04;
+    c.rotate(baseNear * (1 - motion.spaceMix) + supermanArm * motion.spaceMix);
     _part(
       c,
       3,
@@ -385,18 +461,24 @@ class NewDinoSkin extends CharacterSkin {
     int frame, {
     CharacterPose pose = CharacterPose.running,
     void Function(Canvas, Size)? backEquipment,
+    void Function(Canvas, Size)? frontEquipment,
   }) {
     canvas.save();
     canvas.scale(size.width / 100, size.height / 120);
     // Lower the body over compact legs; ankle targets remain on the floor.
     canvas.translate(0, 8 - motion.drivingMix * 6);
+    if (motion.spaceMix > 0.005) {
+      canvas.translate(55, 68 + motion.spaceMix * 2);
+      canvas.rotate(motion.supermanBodyAngle);
+      canvas.translate(-55, -68);
+    }
     // Rear-to-front layering keeps joints hidden behind the torso.
     if (!motion.driving && motion.drivingMix < .01) {
       canvas.save();
       canvas.translate(45, 82 + motion.bodyY);
       canvas.rotate(motion.tailAngle + motion.drivingMix * .18);
       canvas.scale(1 - motion.drivingMix * .28, 1 - motion.drivingMix * .12);
-      _part(canvas, 2, const Rect.fromLTWH(-43, -15, 48, 31));
+      _drawCurvedTail(canvas);
       canvas.restore();
     }
     if (backEquipment != null) {
@@ -410,7 +492,13 @@ class NewDinoSkin extends CharacterSkin {
     canvas.save();
     canvas.translate(0, motion.bodyY);
     for (final item in cosmetics.where((i) => i.slot == CosmeticSlot.back)) {
-      drawCosmetic(canvas, const Size(100, 120), cosmeticFit, item);
+      drawCosmetic(
+        canvas,
+        const Size(100, 120),
+        cosmeticFit,
+        item,
+        motion: motion,
+      );
     }
     canvas.restore();
     _leg(canvas, false);
@@ -421,7 +509,9 @@ class NewDinoSkin extends CharacterSkin {
       45,
       44 + chestLift - motion.landing + motion.launch,
     );
-    final dressed = _dressedTorsoImage;
+    final dressed =
+        _coatDressedTorsoImages[_renderCoat.id] ??
+        _coatDressedTorsoImages['sunny_gold'];
     if (dressed != null) {
       _paint.colorFilter = null;
       canvas.drawImageRect(
@@ -464,7 +554,13 @@ class NewDinoSkin extends CharacterSkin {
       canvas.translate(60, 19.2);
       canvas.rotate(motion.accessoryLag * .25);
       canvas.translate(-60, -19.2);
-      drawCosmetic(canvas, const Size(100, 120), cosmeticFit, item);
+      drawCosmetic(
+        canvas,
+        const Size(100, 120),
+        cosmeticFit,
+        item,
+        motion: motion,
+      );
       canvas.restore();
     }
     canvas.restore();
@@ -475,10 +571,22 @@ class NewDinoSkin extends CharacterSkin {
       canvas.translate(60, 63.6);
       canvas.rotate(motion.accessoryLag * .4);
       canvas.translate(-60, -63.6);
-      drawCosmetic(canvas, const Size(100, 120), cosmeticFit, item);
+      drawCosmetic(
+        canvas,
+        const Size(100, 120),
+        cosmeticFit,
+        item,
+        motion: motion,
+      );
       canvas.restore();
     }
     canvas.restore();
+    if (frontEquipment != null) {
+      canvas.save();
+      canvas.translate(0, motion.bodyY - chestLift * .35);
+      frontEquipment(canvas, const Size(100, 120));
+      canvas.restore();
+    }
     _drawArmCastShadow(canvas);
     // The front arm and hand always sit above neckwear, including when raised
     // across the scarf during a yawn or greeting.
@@ -678,11 +786,117 @@ class NewDinoSkin extends CharacterSkin {
     );
   }
 
+  static const int _tailCols = 6;
+  static const int _tailVertCount = (_tailCols + 1) * 2;
+  static final Float32List _tailPositions = Float32List(_tailVertCount * 2);
+  static final Float32List _tailTexCoords = _buildTailTexCoords();
+  static final Uint16List _tailIndices = _buildTailIndices();
+  static final Float64List _identityMatrix4 = Float64List.fromList([
+    1, 0, 0, 0,
+    0, 1, 0, 0,
+    0, 0, 1, 0,
+    0, 0, 0, 1,
+  ]);
+  static Image? _cachedTailRig;
+  static ImageShader? _cachedTailShader;
+  static final Paint _tailPaint = Paint()
+    ..filterQuality = FilterQuality.high
+    ..isAntiAlias = true;
+
+  static Float32List _buildTailTexCoords() {
+    final out = Float32List(_tailVertCount * 2);
+    for (int c = 0; c <= _tailCols; c++) {
+      final u = c / _tailCols;
+      // _regions[2] is Rect.fromLTWH(921, 111, 409, 318): right edge (1330) is hip root.
+      final tx = 1329.5 - u * 408.0;
+      final idx = c * 4;
+      out[idx] = tx;
+      out[idx + 1] = 111.5;
+      out[idx + 2] = tx;
+      out[idx + 3] = 428.5;
+    }
+    return out;
+  }
+
+  static Uint16List _buildTailIndices() {
+    final out = Uint16List(_tailCols * 6);
+    for (int c = 0; c < _tailCols; c++) {
+      final i = c * 2;
+      final base = c * 6;
+      out[base] = i;
+      out[base + 1] = i + 1;
+      out[base + 2] = i + 2;
+      out[base + 3] = i + 2;
+      out[base + 4] = i + 1;
+      out[base + 5] = i + 3;
+    }
+    return out;
+  }
+
+  void _drawCurvedTail(Canvas canvas) {
+    final rig = _activeRigImage();
+    if (rig == null) {
+      _part(canvas, 2, const Rect.fromLTWH(-43, -15, 48, 31));
+      return;
+    }
+    if (!identical(_cachedTailRig, rig)) {
+      _cachedTailRig = rig;
+      _cachedTailShader = ImageShader(
+        rig,
+        TileMode.clamp,
+        TileMode.clamp,
+        _identityMatrix4,
+        filterQuality: FilterQuality.high,
+      );
+    }
+    for (int c = 0; c <= _tailCols; c++) {
+      final u = c / _tailCols;
+      final u2 = u * u;
+      final wave = math.sin(motion.time * 4.2 - u * 2.4) *
+          (0.95 + motion.wag * 3.4);
+      final stride = math.sin(motion.phase * math.pi * 4 - u * 2.7) *
+          3.2 *
+          motion.run;
+      final airBend = -motion.accessoryLag * 14.0;
+      final bendY = (wave + stride + airBend) * u2;
+      final tiltSin = math.sin((bendY / 42.0).clamp(-0.32, 0.32));
+      final cx = 5.0 - u * 48.0 + u2 * (bendY.abs() * 0.14);
+      final cy = 0.5 + bendY;
+      final idx = c * 4;
+      _tailPositions[idx] = cx + 15.5 * tiltSin;
+      _tailPositions[idx + 1] = cy - 15.5;
+      _tailPositions[idx + 2] = cx - 15.5 * tiltSin;
+      _tailPositions[idx + 3] = cy + 15.5;
+    }
+    final vertices = Vertices.raw(
+      VertexMode.triangles,
+      _tailPositions,
+      textureCoordinates: _tailTexCoords,
+      indices: _tailIndices,
+    );
+    _tailPaint
+      ..shader = _cachedTailShader
+      ..color = _paint.color
+      ..colorFilter = _paint.colorFilter;
+    canvas.drawVertices(vertices, BlendMode.srcOver, _tailPaint);
+  }
+
   /// Starter Crimson Trail Bandana at the collar unless a Neck cosmetic overrides it.
   void _drawStarterBandana(Canvas canvas) {
     if (cosmetics.any((c) => c.slot == CosmeticSlot.neck)) return;
     canvas.save();
     canvas.translate(0, motion.bodyY - _chestLift * .75);
+    drawVerletRibbon(
+      canvas: canvas,
+      ribbon: motion.scarfCloth,
+      pinAt: const Offset(47.5, 60.5),
+      halfWidths: const [2.8, 3.6, 4.4, 3.9, 2.7],
+      hi: const Color(0xFFFF7A68),
+      mid: const Color(0xFFDD3F34),
+      lo: const Color(0xFF9F2323),
+      swallowTail: true,
+      trimColor: const Color(0x66FFB8AE),
+    );
     canvas.drawPicture(_starterBandanaPic);
     canvas.restore();
   }
@@ -691,22 +905,6 @@ class NewDinoSkin extends CharacterSkin {
     final recorder = PictureRecorder();
     final canvas = Canvas(recorder);
     const ny = 58.0;
-    final tail = Path()
-      ..moveTo(46, ny + 1)
-      ..lineTo(31, ny - 3.5)
-      ..lineTo(35.5, ny + 2.2)
-      ..lineTo(31.5, ny + 6.5)
-      ..lineTo(48, ny + 5.5)
-      ..close();
-    canvas.drawPath(
-      tail,
-      Paint()
-        ..shader = Gradient.linear(
-          const Offset(31, ny - 3),
-          const Offset(48, ny + 6),
-          const [Color(0xFFEC594A), Color(0xFFAE2A2D)],
-        ),
-    );
     final collar = Path()
       ..moveTo(46, ny - .5)
       ..quadraticBezierTo(60, ny + 4.8, 72.5, ny - .5)
@@ -816,7 +1014,9 @@ class NewDinoSkin extends CharacterSkin {
   }
 
   void _drawMouthSkinCover(Canvas canvas, double mix) {
-    final coverImg = _mouthCoverImage;
+    final coat = _renderCoat;
+    final coverImg =
+        _coatMouthCoverImages[coat.id] ?? _coatMouthCoverImages['sunny_gold'];
     if (coverImg != null) {
       _expressionPaint
         ..style = PaintingStyle.fill
@@ -837,9 +1037,9 @@ class NewDinoSkin extends CharacterSkin {
         const Offset(74, 46),
         const Offset(76, 56),
         [
-          Color.fromRGBO(255, 233, 23, mix),
-          Color.fromRGBO(255, 218, 15, mix),
-          Color.fromRGBO(251, 183, 10, mix),
+          coat.remapColor(const Color(0xFFFFE917)).withValues(alpha: mix),
+          coat.remapColor(const Color(0xFFFFDA0F)).withValues(alpha: mix),
+          coat.remapColor(const Color(0xFFFBB70A)).withValues(alpha: mix),
         ],
         const [0.0, 0.5, 1.0],
       );
@@ -950,4 +1150,34 @@ class NewDinoSkin extends CharacterSkin {
   @override
   void renderSpace(Canvas canvas, Size size, int animFrame) =>
       renderCharacter(canvas, size, animFrame);
+}
+
+class _CoatLegPalette {
+  final List<Color> farColors;
+  final List<Color> nearColors;
+  final Color farShin;
+  final Color nearShin;
+
+  const _CoatLegPalette({
+    required this.farColors,
+    required this.nearColors,
+    required this.farShin,
+    required this.nearShin,
+  });
+
+  factory _CoatLegPalette.from(DinoCoat coat) => _CoatLegPalette(
+    farColors: [
+      coat.remapColor(const Color(0xFFEBC348)),
+      coat.remapColor(const Color(0xFFD59D28)),
+      coat.remapColor(const Color(0xFFAF7314)),
+    ],
+    nearColors: [
+      coat.remapColor(const Color(0xFFFFEE46)),
+      coat.remapColor(const Color(0xFFFFD818)),
+      coat.remapColor(const Color(0xFFF6A713)),
+      coat.remapColor(const Color(0xFFD97D0C)),
+    ],
+    farShin: coat.highlightColor.withValues(alpha: 0.16),
+    nearShin: coat.highlightColor.withValues(alpha: 0.27),
+  );
 }

@@ -1,4 +1,5 @@
 import '../skins/cart_skins.dart';
+import '../skins/dino_coats.dart';
 import '../skins/skin_registry.dart';
 import 'dart:async';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -79,6 +80,31 @@ class CoinManager {
   String _equippedCartSkin = 'fossil_rover';
   String get equippedCartSkin => _equippedCartSkin;
   bool ownsCartSkin(String id) => _ownedCartSkins.contains(id);
+
+  final Set<String> _ownedCoats = {'sunny_gold'};
+  String _equippedCoat = 'sunny_gold';
+  String get equippedCoat => _equippedCoat;
+  bool ownsCoat(String id) => _ownedCoats.contains(id);
+
+  Future<bool> purchaseCoat(String id) async {
+    final coat = DinoCoatCatalog.find(id);
+    if (coat == null) return false;
+    if (ownsCoat(id)) return true;
+    if (_coins < coat.price) return false;
+    _coins -= coat.price;
+    _ownedCoats.add(id);
+    await _save();
+    await forceSave();
+    return true;
+  }
+
+  Future<bool> equipCoat(String id) async {
+    if (!ownsCoat(id) || DinoCoatCatalog.find(id) == null) return false;
+    _equippedCoat = id;
+    await _save();
+    await forceSave();
+    return true;
+  }
   Future<bool> purchaseCartSkin(String id) async {
     final item = CartSkinCatalog.find(id);
     if (item == null) return false;
@@ -189,6 +215,16 @@ class CoinManager {
           ? cartId
           : 'fossil_rover';
 
+      _ownedCoats.addAll(
+        (prefs.getStringList('dino_owned_coats') ?? []).where(
+          (id) => DinoCoatCatalog.find(id) != null,
+        ),
+      );
+      final coatId = prefs.getString('dino_equipped_coat');
+      _equippedCoat = coatId != null && ownsCoat(coatId)
+          ? coatId
+          : 'sunny_gold';
+
       _magnetLevel = prefs.getInt(_magnetLevelKey) ?? 0;
       _shieldLevel = prefs.getInt(_shieldLevelKey) ?? 0;
       _cosmicLevel = prefs.getInt(_cosmicLevelKey) ?? 0;
@@ -279,6 +315,8 @@ class CoinManager {
         _ownedCartSkins.toList(),
       );
       await prefs.setString('dino_equipped_cart_skin', _equippedCartSkin);
+      await prefs.setStringList('dino_owned_coats', _ownedCoats.toList());
+      await prefs.setString('dino_equipped_coat', _equippedCoat);
       await prefs.setInt('dino_save_version', 3);
       if (_dirty) await _writeDirtyProgress();
     } catch (_) {

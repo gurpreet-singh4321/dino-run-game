@@ -29,7 +29,7 @@ void main() {
     home: Scaffold(body: body),
   );
   testWidgets(
-    'Try-on never edits saved outfit and cart unlock requires Equip',
+    'Try-on never edits saved outfit and cart unlock auto-equips cleanly',
     (tester) async {
       final run = await game(tester);
       await run.coinManager.equipCosmetic('red_scarf');
@@ -44,7 +44,7 @@ void main() {
       expect(run.coinManager.coins, 2000);
       await tester.tap(find.text('Carts'));
       await tester.pump();
-      await tester.tap(find.text('Lagoon finish'));
+      await tester.tap(find.text('Aqua Skiff'));
       await tester.pump();
       expect(run.coinManager.equippedCartSkin, 'fossil_rover');
       await tester.tap(find.text('Unlock · 350 coins'));
@@ -52,13 +52,9 @@ void main() {
       await run.coinManager.forceSave();
       await tester.pump();
       expect(run.coinManager.coins, 1650);
-      expect(run.coinManager.equippedCartSkin, 'fossil_rover');
-      await tester.tap(find.text('Equip'));
-      await tester.pump(const Duration(milliseconds: 200));
-      await run.coinManager.forceSave();
-      await tester.pump();
       expect(run.coinManager.equippedCartSkin, 'lagoon_rover');
-      await tester.tap(find.text('Sunset finish'));
+      expect(find.text('Equipped'), findsOneWidget);
+      await tester.tap(find.text('Dune Buggy'));
       await tester.pump();
       await tester.pumpWidget(const SizedBox());
       final restored = CoinManager();
@@ -69,7 +65,7 @@ void main() {
     },
   );
   testWidgets(
-    'Wardrobe purchase, equip and take-off persist through the actual controls',
+    'Wardrobe unlock auto-equips, turns into Take off, and persists cleanly',
     (tester) async {
       final run = await game(tester);
       await tester.pumpWidget(app(AdventureWardrobe(game: run)));
@@ -96,16 +92,11 @@ void main() {
       await run.coinManager.forceSave();
       await tester.pump();
       expect(run.coinManager.coins, 1750);
-      expect(run.coinManager.equippedCosmetics[CosmeticSlot.head], isNull);
-      await tester.tap(find.text('Equip'));
-      await tester.pump(const Duration(milliseconds: 200));
-      await run.coinManager.forceSave();
-      await tester.pump();
       expect(
         run.coinManager.equippedCosmetics[CosmeticSlot.head],
         'explorer_hat',
       );
-      expect(find.text('Equipped'), findsOneWidget);
+      expect(find.text('Take off'), findsOneWidget);
       final restored = CoinManager();
       await restored.load();
       expect(restored.ownsCosmetic('explorer_hat'), isTrue);
@@ -115,6 +106,7 @@ void main() {
       await run.coinManager.forceSave();
       await tester.pump();
       expect(run.coinManager.equippedCosmetics[CosmeticSlot.head], isNull);
+      expect(find.text('Equip'), findsOneWidget);
       expect(run.coinManager.coins, 1750);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());

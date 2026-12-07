@@ -183,7 +183,7 @@ void main() {
     expect(AudioManager.currentTrackForTest, 'pixel_jump.mp3');
   });
 
-  test('All SFX methods dispatch existing WAV files, debounce coin spam, and obey mute', () {
+  test('All SFX methods dispatch existing WAV files, debounce coin spam, and obey mute', () async {
     final played = <String>[];
     AudioManager.sfxHandlerForTest = (file, vol) => played.add(file);
 
@@ -245,5 +245,32 @@ void main() {
     for (final file in expected) {
       expect(File('assets/audio/$file').existsSync(), isTrue, reason: file);
     }
+
+    // Individual channel toggles mute only their targeted group.
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    played.clear();
+    AudioManager.setChannelToggles(gameSfxEnabled: false, hudSoundsEnabled: true);
+    AudioManager.playJump();
+    AudioManager.playCoin();
+    AudioManager.playButton();
+    AudioManager.playUpgrade();
+    expect(played, equals(['sfx_button.wav', 'sfx_upgrade.wav']));
+
+    await Future<void>.delayed(const Duration(milliseconds: 170));
+    played.clear();
+    AudioManager.setChannelToggles(gameSfxEnabled: true, hudSoundsEnabled: false);
+    AudioManager.playButton();
+    AudioManager.playMilestoneChime();
+    AudioManager.playJump();
+    expect(played, equals(['sfx_jump.wav']));
+
+    final bgmBackend = _FakeBgmBackend();
+    AudioManager.backendFactory = () => bgmBackend;
+    AudioManager.setChannelToggles(musicEnabled: false);
+    await AudioManager.playGameplayBgm();
+    expect(bgmBackend.state, PlayerState.stopped);
+    AudioManager.setChannelToggles(musicEnabled: true);
+    await AudioManager.playGameplayBgm();
+    expect(bgmBackend.state, PlayerState.playing);
   });
 }
