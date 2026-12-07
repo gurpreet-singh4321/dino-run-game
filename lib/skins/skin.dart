@@ -71,7 +71,7 @@ abstract class CharacterSkin {
   /// Primary body color (used for UI previews).
   Color get primaryColor;
 
-  double blinkTimer = 0;
+  double blinkTimer = 2.2;
   bool isBlinking = false;
   static final math.Random _rng = math.Random();
 

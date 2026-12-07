@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flame/components.dart';
 import '../game/dino_game.dart';
 import '../game/game_state.dart';
+import '../managers/audio_manager.dart';
 import '../utils/vibration_util.dart';
 
 class GroundGap {
@@ -13,7 +14,9 @@ class GroundGap {
   final bool erupts;
   bool isRemoved = false;
   bool hasShaken = false;
+  bool hasBlasted = false;
   double eruptionTimer = 0;
+  double splashParticleTimer = 0;
   final List<double> spikeTargetHeights;
 
   GroundGap(this.x, this.width, {this.erupts = true})
@@ -43,21 +46,42 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
   final Float64List _tileMatrix = Float64List(16);
   final Paint _gapAbyssPaint = Paint();
   String? _cachedGapAbyssKey;
+  final Paint _gapPoolPaint = Paint();
+  String? _cachedGapPoolKey;
+  final Paint _gapChurnPaint = Paint();
+  String? _cachedGapChurnKey;
+  final Paint _gapCrestPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2.6
+    ..strokeCap = StrokeCap.round;
+  final Path _gapPoolPath = Path();
+  final Path _gapCrestPath = Path();
+  final Path _gapChurnPath = Path();
+  final Path _gapCollarPath = Path();
+  final Map<String, ui.Shader> _gapCollarShaders = {};
+  final Paint _gapCollarPaint = Paint();
+  ui.Shader? _cachedLavaAbyssShader;
+  String? _cachedLavaAbyssKey;
+  ui.Shader? _cachedLavaMagmaShader;
+  String? _cachedLavaMagmaKey;
+  final List<ui.Shader?> _lavaEmissiveBuckets = List<ui.Shader?>.filled(16, null);
+  final List<ui.Shader?> _flamePaletteShaders = List<ui.Shader?>.filled(4, null);
+  final Path _lavaPath = Path();
+  final Paint _lavaPaint = Paint();
+  final Paint _lavaHeatRimPaint = Paint()
+    ..color = const Color(0xFFFF6D00).withValues(alpha: 0.90)
+    ..strokeWidth = 2.4
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round;
+  final Path _flamePath = Path();
+  final Paint _flamePaint = Paint();
+  final Paint _gapSproutFillPaint = Paint();
   final Paint _gapCliffPaint = Paint();
   final Paint _gapRimPaint = Paint()
     ..strokeWidth = 2.5
     ..strokeCap = StrokeCap.round;
-  final Paint _gapRainPaint = Paint()..color = const Color(0xFF207C91);
-  final Paint _gapSproutFillPaint = Paint();
-  final Paint _gapSproutStrokePaint = Paint()
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = 2;
-  final Paint _gapSproutHighlightPaint = Paint()
-    ..color = Colors.white38
-    ..strokeWidth = 2;
   final Path _gapCliffLeft = Path();
   final Path _gapCliffRight = Path();
-  final Path _gapSproutPath = Path();
   double _time = 0;
 
   // Space mode: ground slides down
@@ -102,6 +126,8 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
       _scrollOffset += speed * dt;
 
       // Update gaps
+      final activeBiomeName = game.biomeManager.effectiveBiome.name;
+      final groundLine = groundY;
       for (final gap in _gaps) {
         gap.x -= speed * dt;
 
@@ -117,6 +143,33 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
           gap.eruptionTimer = (gap.eruptionTimer + dt * 1.8).clamp(0.0, 1.0);
         }
 
+        if (gap.erupts &&
+            gap.eruptionTimer > 0.10 &&
+            gap.x > -gap.width &&
+            gap.x < game.size.x + 20) {
+          if (!gap.hasBlasted) {
+            gap.hasBlasted = true;
+            AudioManager.playSplashBlast();
+            game.particlePool.emitGapSplashBurst(
+              Vector2(gap.x + gap.width * 0.5, groundLine + 12),
+              activeBiomeName,
+              spreadWidth: gap.width * 0.78,
+              count: 24,
+            );
+          } else {
+            gap.splashParticleTimer += dt;
+            if (gap.splashParticleTimer >= 0.10) {
+              gap.splashParticleTimer = 0.0;
+              game.particlePool.emitGapSplashBurst(
+                Vector2(gap.x + gap.width * 0.5, groundLine + 12),
+                activeBiomeName,
+                spreadWidth: gap.width * 0.82,
+                count: 7,
+              );
+            }
+          }
+        }
+
         if (gap.x + gap.width < -50) {
           gap.isRemoved = true;
         }
@@ -125,10 +178,8 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
 
       // Rising embers: emit 2 ember particles per second per active gap onscreen
       _emberTimer += dt;
-      if (_emberTimer >= 0.5 &&
-          game.biomeManager.effectiveBiome.name == 'VOLCANO') {
+      if (_emberTimer >= 0.5 && activeBiomeName == 'VOLCANO') {
         _emberTimer = 0.0;
-        final groundLine = groundY;
         for (final gap in _gaps) {
           if (gap.x > -gap.width && gap.x < game.size.x) {
             final emberX =
@@ -1337,6 +1388,97 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
         canvas.drawCircle(Offset(rx + 6.0, y - rH), 1.1, heatPeakPaint);
       }
     }
+
+    _drawGroundOverhangCap(canvas, biome, w);
+  }
+
+  /// Renders a serrated, sculpted overhanging biome rim along the top edge
+  /// of the ground tile (640px wide, wrapping cleanly on 16px multiples).
+  void _drawGroundOverhangCap(Canvas canvas, String biome, double w) {
+    final (topC, midC, botC, rimC, outlineC) = switch (biome) {
+      'FOREST' || 'RAIN' || 'STORM' => (
+        const Color(0xFF93FF4C),
+        const Color(0xFF47C728),
+        const Color(0xFF217A19),
+        const Color(0xFFE7FF9E),
+        const Color(0xFF154512),
+      ),
+      'ICE' => (
+        const Color(0xFFE8FCFF),
+        const Color(0xFF7EE5FB),
+        const Color(0xFF2E97C2),
+        const Color(0xFFFFFFFF),
+        const Color(0xFF164F72),
+      ),
+      'VOLCANO' => (
+        const Color(0xFFFF963E),
+        const Color(0xFFD94A1E),
+        const Color(0xFF6B180A),
+        const Color(0xFFFFE29A),
+        const Color(0xFF330C06),
+      ),
+      'COSMOS' => (
+        const Color(0xFF9DFDF1),
+        const Color(0xFF43C9BF),
+        const Color(0xFF1F6F7A),
+        const Color(0xFFE8FFFD),
+        const Color(0xFF163D49),
+      ),
+      _ => (
+        const Color(0xFFFFEA8A),
+        const Color(0xFFE89F38),
+        const Color(0xFFB55E1E),
+        const Color(0xFFFFF8D4),
+        const Color(0xFF5D2F10),
+      ),
+    };
+
+    const toothW = 16.0;
+    final capPath = Path()
+      ..moveTo(0, 0)
+      ..lineTo(w, 0)
+      ..lineTo(w, 6.2);
+    int idx = 0;
+    for (double x = w; x > 0; x -= toothW) {
+      final midX = x - toothW * 0.5;
+      final endX = x - toothW;
+      final tipY = (idx.isEven ? 12.0 : 9.8);
+      capPath.lineTo(midX, tipY);
+      capPath.lineTo(endX, 6.2);
+      idx++;
+    }
+    capPath.close();
+
+    // Soft cast shadow onto cliff masonry below
+    canvas.drawPath(
+      capPath.shift(const Offset(0, 2.6)),
+      Paint()..color = const Color(0x46070B12),
+    );
+    canvas.drawPath(
+      capPath,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [topC, midC, botC],
+          stops: const [0.0, 0.55, 1.0],
+        ).createShader(Rect.fromLTWH(0, 0, w, 13)),
+    );
+    canvas.drawLine(
+      const Offset(0, 1.4),
+      Offset(w, 1.4),
+      Paint()
+        ..color = rimC.withValues(alpha: 0.90)
+        ..strokeWidth = 2.0,
+    );
+    canvas.drawPath(
+      capPath,
+      Paint()
+        ..color = outlineC.withValues(alpha: 0.72)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4
+        ..strokeJoin = StrokeJoin.round,
+    );
   }
 
   void _renderLavaGeyser(Canvas canvas, GroundGap gap, double y, double w) {
@@ -1432,18 +1574,149 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
       Offset(gap.x + gap.width + 2, y + 1.5),
       _gapRimPaint,
     );
-    if (biome == 'RAIN') {
-      canvas.drawRect(
-        Rect.fromLTWH(gap.x, y + 14, gap.width, groundHeight),
-        _gapRainPaint,
-      );
+    // Dynamic undulating viscous liquid pool with bubbling domes (mud / water / plasma).
+    final (
+      poolTopC,
+      poolMidC,
+      poolBotC,
+      crestC,
+      plumeTipC,
+      plumeMidC,
+      plumeBaseC,
+    ) = switch (biome) {
+      'RAIN' || 'ICE' => (
+        const Color(0xFF43DAEC),
+        const Color(0xFF178EA8),
+        const Color(0xFF0A394D),
+        const Color(0xCCF2FFFF),
+        const Color(0xF5F7FFFF),
+        const Color(0xD87CF4FF),
+        const Color(0xCC1E9CB8),
+      ),
+      'FOREST' => (
+        const Color(0xFF8C7146),
+        const Color(0xFF533920),
+        const Color(0xFF21140B),
+        const Color(0xCCBDDA73),
+        const Color(0xFFD6E08B),
+        const Color(0xFF7D5C38),
+        const Color(0xFF3E2614),
+      ),
+      'COSMOS' => (
+        const Color(0xFF69F0DF),
+        const Color(0xFF4D34B0),
+        const Color(0xFF14092E),
+        const Color(0xCCE5FFFF),
+        const Color(0xFFFFFFFF),
+        const Color(0xFF8CEFFF),
+        const Color(0xFF5A37B8),
+      ),
+      _ => (
+        // DESERT / default heavy Canyon Mud Blast pit
+        const Color(0xFFB5723E),
+        const Color(0xFF733D1B),
+        const Color(0xFF2D1408),
+        const Color(0xDDEAC08D),
+        const Color(0xFFDDA169),
+        const Color(0xFF9E5A2B),
+        const Color(0xFF4E250E),
+      ),
+    };
+
+    final liquidTopY = y + 14.0;
+    final poolPath = _gapPoolPath
+      ..reset()
+      ..moveTo(gap.x, y + groundHeight + 35)
+      ..lineTo(gap.x, liquidTopY);
+    final waveAmp = (biome == 'RAIN' || biome == 'ICE') ? 3.2 : 4.0;
+    for (double wx = gap.x; wx <= gap.x + gap.width; wx += 8.0) {
+      final waveY =
+          liquidTopY +
+          math.sin(_time * 6.5 + wx * 0.08) * waveAmp +
+          math.cos(_time * 4.0 + wx * 0.14) * 1.6;
+      poolPath.lineTo(wx, waveY);
     }
+    poolPath
+      ..lineTo(gap.x + gap.width, liquidTopY)
+      ..lineTo(gap.x + gap.width, y + groundHeight + 35)
+      ..close();
+
+    final poolKey = '$biome|$liquidTopY|$groundHeight';
+    if (_cachedGapPoolKey != poolKey) {
+      _cachedGapPoolKey = poolKey;
+      final shaderRect = Rect.fromLTWH(0, liquidTopY - 6, 1, groundHeight + 40);
+      _gapPoolPaint.shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [poolTopC, poolMidC, poolBotC],
+        stops: const [0.0, 0.42, 1.0],
+      ).createShader(shaderRect);
+    }
+    canvas.drawPath(poolPath, _gapPoolPaint);
+
+    final crestPath = _gapCrestPath
+      ..reset()
+      ..moveTo(gap.x, liquidTopY);
+    for (double wx = gap.x; wx <= gap.x + gap.width; wx += 8.0) {
+      final waveY =
+          liquidTopY +
+          math.sin(_time * 6.5 + wx * 0.08) * waveAmp +
+          math.cos(_time * 4.0 + wx * 0.14) * 1.6;
+      crestPath.lineTo(wx, waveY);
+    }
+    _gapCrestPaint.color = crestC;
+    canvas.drawPath(crestPath, _gapCrestPaint);
+
+    // Popping surface domes along the mud/water/plasma pit
+    for (int b = 0; b < 4; b++) {
+      final prog = (_time * (1.5 + b * 0.35) + b * 0.27) % 1.0;
+      final bx = gap.x + gap.width * (0.14 + b * 0.24);
+      final br = (3.4 + (b % 2) * 1.8) * math.sin(prog * math.pi);
+      if (br > 0.6) {
+        final by = liquidTopY + 2.0 - prog * 5.0;
+        _gapSproutFillPaint.color = poolTopC;
+        canvas.drawCircle(Offset(bx, by), br, _gapSproutFillPaint);
+        _gapSproutFillPaint.color = crestC;
+        canvas.drawCircle(
+          Offset(bx - br * 0.25, by - br * 0.28),
+          br * 0.42,
+          _gapSproutFillPaint,
+        );
+      }
+    }
+
+    // Churning liquid base swell across the chasm surface (seamless turbulent rim, no sharp cutout ledge)
+    final churnPath = _gapChurnPath
+      ..reset()
+      ..moveTo(gap.x, y + groundHeight + 35)
+      ..lineTo(gap.x, liquidTopY);
+    for (double wx = gap.x; wx <= gap.x + gap.width; wx += 8.0) {
+      final norm = (wx - gap.x) / gap.width;
+      final swell =
+          math.sin(norm * math.pi) * 10.0 * (0.5 + 0.5 * math.sin(_time * 9.0 + norm * 8.0)) +
+          math.sin(_time * 7.5 + wx * 0.11) * 4.2;
+      churnPath.lineTo(wx, liquidTopY - swell);
+    }
+    churnPath
+      ..lineTo(gap.x + gap.width, liquidTopY)
+      ..lineTo(gap.x + gap.width, y + groundHeight + 35)
+      ..close();
+    if (_cachedGapChurnKey != poolKey) {
+      _cachedGapChurnKey = poolKey;
+      final shaderRect = Rect.fromLTWH(0, liquidTopY - 6, 1, groundHeight + 40);
+      _gapChurnPaint.shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [plumeMidC.withValues(alpha: 0.94), poolMidC, poolBotC],
+        stops: const [0.0, 0.35, 1.0],
+      ).createShader(shaderRect);
+    }
+    canvas.drawPath(churnPath, _gapChurnPaint);
+
     // Match the six existing collision sprouts exactly: same x, height and clock.
     const offsets = [.08, .24, .40, .56, .72, .88];
     const frequencies = [8.0, 12.0, 16.0, 14.0, 10.0, 15.0];
     const phases = [0.0, 1.2, 2.5, .8, 3.1, 1.9];
-    _gapSproutFillPaint.color = topColor;
-    _gapSproutStrokePaint.color = topColor.withValues(alpha: .6);
     for (var i = 0; i < 6; i++) {
       final x = gap.x + gap.width * offsets[i];
       final scale = gap.eruptionTimer < .2
@@ -1455,62 +1728,158 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
                 scale *
                 (.4 + .6 * math.sin(_time * frequencies[i] + phases[i]).abs())
           : 0.0;
-      if (h > 0) {
-        final rect = Rect.fromLTWH(x - 9, y + 15 - h, 18, h);
-        if (biome == 'RAIN') {
-          canvas.drawRRect(
-            RRect.fromRectAndRadius(rect, const Radius.circular(6)),
+      if (h > 6) {
+        final sway = math.sin(_time * frequencies[i] + phases[i]) * 8.0;
+        final lean = (i.isEven ? 1.0 : -1.0) * math.min(12.0, h * 0.10);
+        final topY = y + 18 - h;
+        final crestX = x + sway + lean;
+
+        // 1. Translucent Vertical Splash Mist / Plume Wake bridging base waves up to blast crest (shader-free concentric ovals)
+        final mistCenter = Offset((x + crestX) * 0.5, y + 14 - h * 0.52);
+        final mistW = 22.0 + math.min(12.0, h * 0.10);
+        final mistH = h * 0.85;
+        _gapSproutFillPaint.color = plumeMidC.withValues(alpha: 0.16);
+        canvas.drawOval(
+          Rect.fromCenter(center: mistCenter, width: mistW, height: mistH),
+          _gapSproutFillPaint,
+        );
+        _gapSproutFillPaint.color = plumeTipC.withValues(alpha: 0.24);
+        canvas.drawOval(
+          Rect.fromCenter(center: mistCenter, width: mistW * 0.58, height: mistH * 0.58),
+          _gapSproutFillPaint,
+        );
+
+        // 2. Curved Base Splash Collar (short wide curving wave skirt rising only ~32% of height — never stiff tubes)
+        final collarH = math.min(34.0, h * 0.38);
+        final collarPath = _gapCollarPath
+          ..reset()
+          ..moveTo(x - 22.0, y + 20)
+          ..quadraticBezierTo(x - 16.0, y + 16 - collarH * 0.55, x - 20.0 + sway * 0.25, y + 16 - collarH)
+          ..quadraticBezierTo(x - 10.0, y + 16 - collarH * 0.65, x - 5.0 + sway * 0.35, y + 16 - collarH * 1.15)
+          ..quadraticBezierTo(x + 2.0 + sway * 0.35, y + 16 - collarH * 0.72, x + 8.0 + sway * 0.35, y + 16 - collarH * 1.05)
+          ..quadraticBezierTo(x + 15.0, y + 16 - collarH * 0.60, x + 20.0 + sway * 0.25, y + 16 - collarH * 0.90)
+          ..quadraticBezierTo(x + 16.0, y + 16 - collarH * 0.45, x + 22.0, y + 20)
+          ..close();
+        final collarBucket = (collarH / 4.0).round();
+        final collarKey = '$biome|${y.round()}|$collarBucket';
+        if (_gapCollarShaders.length > 64) {
+          _gapCollarShaders.clear();
+        }
+        _gapCollarPaint.shader = _gapCollarShaders.putIfAbsent(
+          collarKey,
+          () => LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [plumeTipC, plumeMidC, plumeBaseC],
+          ).createShader(Rect.fromLTWH(0, y + 16 - collarH * 1.2, 1, collarH * 1.4)),
+        );
+        canvas.drawPath(collarPath, _gapCollarPaint);
+
+        // 3. Churning Torn-Liquid Spray Stream (layered surging globs & foaming droplets rising from base to h)
+        const globCount = 9;
+        for (int g = 0; g < globCount; g++) {
+          final frac = (g + 0.35) / globCount; // 0 (bottom) -> 1 (top blast tip)
+          final spiral = math.sin(_time * frequencies[i] * 0.9 + phases[i] + g * 1.35);
+          final spreadX = (4.0 + frac * 15.0) * spiral;
+          final gx = ui.lerpDouble(x, crestX, frac)! + spreadX;
+          final gy = (y + 12) - frac * h;
+          final gRad = (9.5 - frac * 5.2) * (0.82 + 0.22 * math.cos(g * 2.1));
+
+          _gapSproutFillPaint.color = g > globCount - 3
+              ? plumeTipC
+              : (g.isEven ? plumeMidC : plumeTipC.withValues(alpha: 0.92));
+          canvas.drawOval(
+            Rect.fromCenter(
+              center: Offset(gx, gy),
+              width: gRad * (1.15 + (1 - frac) * 0.45),
+              height: gRad * (1.45 - frac * 0.25),
+            ),
             _gapSproutFillPaint,
           );
-        } else {
-          _gapSproutPath
-            ..reset()
-            ..moveTo(rect.left, rect.bottom);
-          if (biome == 'FOREST') {
-            _gapSproutPath.quadraticBezierTo(
-              x + 7,
-              rect.top + h * .4,
-              x - 4,
-              rect.top,
+          if (frac > 0.35) {
+            _gapSproutFillPaint.color = crestC.withValues(alpha: 0.72);
+            canvas.drawCircle(
+              Offset(gx - gRad * 0.22, gy - gRad * 0.22),
+              gRad * 0.35,
+              _gapSproutFillPaint,
             );
-            _gapSproutPath.lineTo(x + 5, rect.top + 3);
-            _gapSproutPath.quadraticBezierTo(
-              x + 13,
-              rect.top + h * .5,
-              rect.right,
-              rect.bottom,
-            );
-          } else {
-            _gapSproutPath.lineTo(rect.left, rect.top + 8);
-            _gapSproutPath.lineTo(x + (biome == 'DESERT' ? 5 : 0), rect.top);
-            _gapSproutPath.lineTo(
-              rect.right,
-              rect.top + (biome == 'DESERT' ? 5 : 8),
-            );
-            _gapSproutPath.lineTo(rect.right, rect.bottom);
           }
-          _gapSproutPath.close();
-          canvas.drawPath(_gapSproutPath, _gapSproutFillPaint);
-          canvas.drawPath(_gapSproutPath, _gapSproutStrokePaint);
-          canvas.drawLine(
-            Offset(x, rect.top + 5),
-            Offset(x, rect.bottom),
-            _gapSproutHighlightPaint,
+        }
+
+        // 4. Explosive Arcing Liquid Splash Teardrops bursting off the top crest (no rigid spoke lines)
+        final burstPhase = (_time * (3.0 + i * 0.4) + phases[i]) % 1.0;
+        for (int s = 0; s < 5; s++) {
+          final angle = -math.pi * 0.88 + s * (math.pi * 0.76 / 4.0);
+          final reach = (6.0 + burstPhase * 18.0) * (0.8 + (s % 2) * 0.35);
+          final bx = crestX + math.cos(angle) * reach;
+          final by =
+              topY + 8 + math.sin(angle) * reach + burstPhase * burstPhase * 10.0;
+          final dr = (3.8 - burstPhase * 1.6).clamp(1.2, 3.8);
+          _gapSproutFillPaint.color = s.isEven ? crestC : plumeTipC;
+          canvas.save();
+          canvas.translate(bx, by);
+          canvas.rotate(angle + math.pi * 0.5);
+          canvas.drawOval(
+            Rect.fromCenter(center: Offset.zero, width: dr * 1.4, height: dr * 2.3),
+            _gapSproutFillPaint,
           );
+          canvas.restore();
         }
       }
-      // Quiet, recessed material edges keep the jump/landing lane readable.
-      canvas.drawLine(
-        Offset(x - 5, y + 8),
-        Offset(x + 3, y + 22),
-        Paint()
-          ..color = topColor.withValues(alpha: .55)
-          ..strokeWidth = 2,
-      );
     }
   }
 
-  /// Helper to draw a single organic curling flame tongue with fluid Bezier curves
+  ui.Shader _getFlameShader(int paletteId) {
+    final cached = _flamePaletteShaders[paletteId];
+    if (cached != null) return cached;
+    final (colors, stops) = switch (paletteId) {
+      0 => (
+        [
+          const Color(0xFFFFF176).withValues(alpha: 0.92),
+          const Color(0xFFFF9100).withValues(alpha: 0.92),
+          const Color(0xFFFF3D00).withValues(alpha: 0.92),
+          const Color(0xFFD50000).withValues(alpha: 0.92),
+        ],
+        const [0.0, 0.30, 0.65, 1.0],
+      ),
+      1 => (
+        [
+          const Color(0xFFFFFFFF).withValues(alpha: 0.95),
+          const Color(0xFFFFEA00).withValues(alpha: 0.95),
+          const Color(0xFFFF9800).withValues(alpha: 0.95),
+          const Color(0xFFFF5722).withValues(alpha: 0.95),
+        ],
+        const [0.0, 0.25, 0.65, 1.0],
+      ),
+      2 => (
+        [
+          const Color(0xFFFFFFFF).withValues(alpha: 0.95),
+          const Color(0xFFFFFDE7).withValues(alpha: 0.95),
+          const Color(0xFFFFD54F).withValues(alpha: 0.95),
+        ],
+        const [0.0, 0.40, 1.0],
+      ),
+      _ => (
+        [
+          const Color(0xFFFFF59D).withValues(alpha: 0.94),
+          const Color(0xFFFF9100).withValues(alpha: 0.94),
+          const Color(0xFFFF3D00).withValues(alpha: 0.94),
+          const Color(0xFFDD2C00).withValues(alpha: 0.94),
+        ],
+        const [0.0, 0.30, 0.70, 1.0],
+      ),
+    };
+    final shader = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: colors,
+      stops: stops,
+    ).createShader(const Rect.fromLTWH(-200, -1.0, 400, 1.0));
+    _flamePaletteShaders[paletteId] = shader;
+    return shader;
+  }
+
+  /// Helper to draw organic billowing molten fire/lava splash bursts (replaces stiff spikes)
   void _drawOrganicFlameTongue(
     Canvas canvas, {
     required double baseX,
@@ -1519,48 +1888,47 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
     required double height,
     required double sway,
     required double curl,
-    required List<Color> colors,
-    List<double>? stops,
-    double opacity = 1.0,
+    required int paletteId,
   }) {
-    final apexX = baseX + sway;
-    final apexY = baseY - height;
     final halfW = baseWidth * 0.5;
+    final capR = math.max(5.5, halfW * 0.65);
+    final totalH = height + capR;
+    final invH = totalH > 0.001 ? 1.0 / totalH : 1.0;
+    final yMid = (-height * 0.45) * invH;
+    final yShoulder = (-height + capR * 0.7) * invH;
+    final yLoop = (-height - capR * 0.5) * invH;
+    final yTip = (-height + capR * 0.1) * invH;
 
-    // Organic S-curve flame tongue with fluid curling licking tip
-    final flamePath = Path()
-      ..moveTo(baseX - halfW, baseY)
-      ..cubicTo(
-        baseX - halfW * 0.8 + curl * 0.35,
-        baseY - height * 0.38,
-        apexX - halfW * 0.35 + curl,
-        apexY + height * 0.28,
-        apexX,
-        apexY,
+    _flamePath
+      ..reset()
+      ..moveTo(-halfW * 1.15, 0.0)
+      ..quadraticBezierTo(
+        -halfW * 0.9 + curl * 0.4,
+        yMid,
+        sway - capR * 1.15 + curl * 0.7,
+        yShoulder,
       )
-      ..cubicTo(
-        apexX + halfW * 0.35 - curl * 0.5,
-        apexY + height * 0.28,
-        baseX + halfW * 0.8 - curl * 0.35,
-        baseY - height * 0.38,
-        baseX + halfW,
-        baseY,
+      ..quadraticBezierTo(sway - capR * 0.4, yLoop, sway, yTip)
+      ..quadraticBezierTo(
+        sway + capR * 0.4,
+        yLoop,
+        sway + capR * 1.15 - curl * 0.5,
+        yShoulder,
+      )
+      ..quadraticBezierTo(
+        halfW * 0.9 - curl * 0.4,
+        yMid,
+        halfW * 1.15,
+        0.0,
       )
       ..close();
 
-    final shader =
-        LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: colors
-              .map((c) => c.withValues(alpha: c.a * opacity))
-              .toList(),
-          stops: stops,
-        ).createShader(
-          Rect.fromLTWH(baseX - halfW - 12, apexY, baseWidth + 24, height + 12),
-        );
-
-    canvas.drawPath(flamePath, Paint()..shader = shader);
+    _flamePaint.shader = _getFlameShader(paletteId);
+    canvas.save();
+    canvas.translate(baseX, baseY);
+    canvas.scale(1.0, totalH);
+    canvas.drawPath(_flamePath, _flamePaint);
+    canvas.restore();
   }
 
   /// 🌋 True Bottom-Up Roaring Fire Pit 🔥
@@ -1571,56 +1939,54 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
     final pitHeight = groundHeight + 35.0;
 
     // 1. Subterranean Volcanic Chasm Abyss (Dark glowing background behind the fire)
-    final abyssPath = Path()
-      ..moveTo(leftX, y)
-      ..lineTo(leftX, y + pitHeight)
-      ..lineTo(rightX, y + pitHeight)
-      ..lineTo(rightX, y)
-      ..close();
+    final abyssKey = '$y|$pitHeight';
+    if (_cachedLavaAbyssKey != abyssKey || _cachedLavaAbyssShader == null) {
+      _cachedLavaAbyssKey = abyssKey;
+      _cachedLavaAbyssShader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          Color(0xFF4A0E06), // Fiery dark upper glow
+          Color(0xFF260805), // Charred volcanic shadow
+          Color(0xFF0F0403), // Deep abyssal darkness
+        ],
+        stops: [0.0, 0.45, 1.0],
+      ).createShader(Rect.fromLTWH(0, y, 1, pitHeight));
+    }
+    _lavaPaint.shader = _cachedLavaAbyssShader;
+    canvas.drawRect(Rect.fromLTWH(leftX, y, pitWidth, pitHeight), _lavaPaint);
 
-    final abyssShader = const LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: [
-        Color(0xFF4A0E06), // Fiery dark upper glow
-        Color(0xFF260805), // Charred volcanic shadow
-        Color(0xFF0F0403), // Deep abyssal darkness
-      ],
-      stops: [0.0, 0.45, 1.0],
-    ).createShader(Rect.fromLTWH(leftX, y, pitWidth, pitHeight));
-    canvas.drawPath(abyssPath, Paint()..shader = abyssShader);
-
-    // 1b. Lava Emissive Pulse (0.7 Hz, alpha 0.20 - 0.45 inner glow)
+    // 1b. Lava Emissive Pulse (0.7 Hz, alpha 0.20 - 0.45 inner glow — quantized unit shaders)
     final pulse = 0.5 + 0.5 * math.sin(_time * 0.7 * 2 * math.pi);
-    final emissiveAlpha = (0.20 + 0.25 * pulse).clamp(0.20, 0.45);
-    final emissiveRect = Rect.fromLTWH(
-      leftX - 4,
-      y - 2,
-      pitWidth + 8,
-      pitHeight + 4,
-    );
-    final emissiveShader = RadialGradient(
-      center: Alignment.topCenter,
-      radius: 0.85,
-      colors: [
-        Color(0xFFFF6D00).withValues(alpha: emissiveAlpha),
-        Color(0xFFDD2C00).withValues(alpha: emissiveAlpha * 0.5),
-        Colors.transparent,
-      ],
-      stops: const [0.0, 0.55, 1.0],
-    ).createShader(emissiveRect);
-    canvas.drawRect(emissiveRect, Paint()..shader = emissiveShader);
+    final bucket = (pulse * 15).round().clamp(0, 15);
+    var emissiveShader = _lavaEmissiveBuckets[bucket];
+    if (emissiveShader == null) {
+      final emissiveAlpha = (0.20 + 0.25 * (bucket / 15.0)).clamp(0.20, 0.45);
+      emissiveShader = RadialGradient(
+        center: Alignment.topCenter,
+        radius: 0.85,
+        colors: [
+          const Color(0xFFFF6D00).withValues(alpha: emissiveAlpha),
+          const Color(0xFFDD2C00).withValues(alpha: emissiveAlpha * 0.5),
+          Colors.transparent,
+        ],
+        stops: const [0.0, 0.55, 1.0],
+      ).createShader(const Rect.fromLTWH(0, 0, 1, 1));
+      _lavaEmissiveBuckets[bucket] = emissiveShader;
+    }
+    _lavaPaint.shader = emissiveShader;
+    canvas.save();
+    canvas.translate(leftX - 4, y - 2);
+    canvas.scale(pitWidth + 8, pitHeight + 4);
+    canvas.drawRect(const Rect.fromLTWH(0, 0, 1, 1), _lavaPaint);
+    canvas.restore();
 
     // 2. Rugged Charred Basalt Cliff Borders (Left & Right rock overhangs)
-    final basaltPaint = Paint()..color = const Color(0xFF1E1E24);
-    final heatEdgePaint = Paint()
-      ..color = const Color(0xFFFF6D00).withValues(alpha: 0.90)
-      ..strokeWidth = 2.4
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
+    _gapCliffPaint.color = const Color(0xFF1E1E24);
 
     // Left cliff edge
-    final leftWall = Path()
+    _gapCliffLeft
+      ..reset()
       ..moveTo(leftX - 6.0, y - 2.0)
       ..lineTo(leftX, y)
       ..lineTo(leftX + 2.5, y + 14.0)
@@ -1628,17 +1994,19 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
       ..lineTo(leftX + 3.0, y + pitHeight)
       ..lineTo(leftX - 10.0, y + pitHeight)
       ..close();
-    canvas.drawPath(leftWall, basaltPaint);
+    canvas.drawPath(_gapCliffLeft, _gapCliffPaint);
 
-    final leftRim = Path()
+    _lavaPath
+      ..reset()
       ..moveTo(leftX, y)
       ..lineTo(leftX + 2.5, y + 14.0)
       ..lineTo(leftX - 1.5, y + 30.0)
       ..lineTo(leftX + 3.0, y + pitHeight);
-    canvas.drawPath(leftRim, heatEdgePaint);
+    canvas.drawPath(_lavaPath, _lavaHeatRimPaint);
 
     // Right cliff edge
-    final rightWall = Path()
+    _gapCliffRight
+      ..reset()
       ..moveTo(rightX + 6.0, y - 2.0)
       ..lineTo(rightX, y)
       ..lineTo(rightX - 2.5, y + 15.0)
@@ -1646,20 +2014,23 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
       ..lineTo(rightX - 3.0, y + pitHeight)
       ..lineTo(rightX + 10.0, y + pitHeight)
       ..close();
-    canvas.drawPath(rightWall, basaltPaint);
+    canvas.drawPath(_gapCliffRight, _gapCliffPaint);
 
-    final rightRim = Path()
+    _lavaPath
+      ..reset()
       ..moveTo(rightX, y)
       ..lineTo(rightX - 2.5, y + 15.0)
       ..lineTo(rightX + 1.5, y + 32.0)
       ..lineTo(rightX - 3.0, y + pitHeight);
-    canvas.drawPath(rightRim, heatEdgePaint);
+    canvas.drawPath(_lavaPath, _lavaHeatRimPaint);
 
     // 3. Deep Molten Magma Reservoir Bed (Viscous incandescent basin at the bottom with Heat Shimmer)
     final magmaBedY = y + 18.0;
     final magmaBedHeight = pitHeight - 18.0;
-    final magmaBedPath = Path()..moveTo(leftX, y + pitHeight);
-    magmaBedPath.lineTo(leftX, magmaBedY);
+    final magmaBedPath = _lavaPath
+      ..reset()
+      ..moveTo(leftX, y + pitHeight)
+      ..lineTo(leftX, magmaBedY);
 
     for (double px = leftX; px <= rightX; px += 4.0) {
       final normX = (px - leftX) / pitWidth;
@@ -1667,22 +2038,28 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
       final shimmer = math.sin(_time * 6.0 + px * 0.12) * 1.5;
       magmaBedPath.lineTo(px, magmaBedY + wave + shimmer);
     }
-    magmaBedPath.lineTo(rightX, y + pitHeight);
-    magmaBedPath.close();
+    magmaBedPath
+      ..lineTo(rightX, y + pitHeight)
+      ..close();
 
-    final magmaShader = const LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: [
-        Color(0xFFFFF9C4), // White-hot molten surface
-        Color(0xFFFFD600), // Intense solar gold
-        Color(0xFFFF6D00), // Blazing orange magma
-        Color(0xFFC62828), // Deep volcanic crimson
-        Color(0xFF1B0000), // Deep basalt chamber base
-      ],
-      stops: [0.0, 0.14, 0.42, 0.76, 1.0],
-    ).createShader(Rect.fromLTWH(leftX, magmaBedY, pitWidth, magmaBedHeight));
-    canvas.drawPath(magmaBedPath, Paint()..shader = magmaShader);
+    final magmaKey = '$magmaBedY|$magmaBedHeight';
+    if (_cachedLavaMagmaKey != magmaKey || _cachedLavaMagmaShader == null) {
+      _cachedLavaMagmaKey = magmaKey;
+      _cachedLavaMagmaShader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          Color(0xFFFFF9C4), // White-hot molten surface
+          Color(0xFFFFD600), // Intense solar gold
+          Color(0xFFFF6D00), // Blazing orange magma
+          Color(0xFFC62828), // Deep volcanic crimson
+          Color(0xFF1B0000), // Deep basalt chamber base
+        ],
+        stops: [0.0, 0.14, 0.42, 0.76, 1.0],
+      ).createShader(Rect.fromLTWH(0, magmaBedY, 1, magmaBedHeight));
+    }
+    _lavaPaint.shader = _cachedLavaMagmaShader;
+    canvas.drawPath(magmaBedPath, _lavaPaint);
 
     // 4. 🔥 MULTI-LAYERED BOTTOM-UP ROARING FLAME TONGUES 🔥
     final flameCount = math.max(8, (pitWidth / 11).floor());
@@ -1707,14 +2084,7 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
         height: fH,
         sway: sway,
         curl: curl,
-        colors: const [
-          Color(0xFFFFF176), // Bright apex tip
-          Color(0xFFFF9100), // Vibrant fiery orange
-          Color(0xFFFF3D00), // Blazing red-orange
-          Color(0xFFD50000), // Crimson flame base
-        ],
-        stops: const [0.0, 0.30, 0.65, 1.0],
-        opacity: 0.92,
+        paletteId: 0,
       );
     }
 
@@ -1737,14 +2107,7 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
         height: fH,
         sway: sway,
         curl: curl,
-        colors: const [
-          Color(0xFFFFFFFF), // Pure white apex
-          Color(0xFFFFEA00), // Intense solar gold
-          Color(0xFFFF9800), // Fiery amber
-          Color(0xFFFF5722), // Red-orange root
-        ],
-        stops: const [0.0, 0.25, 0.65, 1.0],
-        opacity: 0.95,
+        paletteId: 1,
       );
     }
 
@@ -1765,18 +2128,12 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
         height: fH,
         sway: sway,
         curl: curl,
-        colors: const [Color(0xFFFFFFFF), Color(0xFFFFFDE7), Color(0xFFFFD54F)],
-        stops: const [0.0, 0.40, 1.0],
-        opacity: 0.95,
+        paletteId: 2,
       );
     }
 
     // 5. Popping Lava Bubbles at Magma Bed
-    final bubbleOffsets = [0.18, 0.38, 0.62, 0.82];
-    final yellowPaint = Paint()..color = const Color(0xFFFFEA00);
-    final orangePaint = Paint()..color = const Color(0xFFFF6D00);
-    final whitePaint = Paint()..color = Colors.white;
-
+    const bubbleOffsets = [0.18, 0.38, 0.62, 0.82];
     for (int b = 0; b < bubbleOffsets.length; b++) {
       final bx = leftX + pitWidth * bubbleOffsets[b];
       final cycle = (_time * (2.4 + b * 0.5) + b * 0.9) % 1.6;
@@ -1786,11 +2143,13 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
       final bubbleY = magmaBedY - curR * 0.4;
 
       if (progress < 0.85) {
-        canvas.drawCircle(Offset(bx, bubbleY), curR, yellowPaint);
+        _gapSproutFillPaint.color = const Color(0xFFFFEA00);
+        canvas.drawCircle(Offset(bx, bubbleY), curR, _gapSproutFillPaint);
+        _gapSproutFillPaint.color = Colors.white;
         canvas.drawCircle(
           Offset(bx - curR * 0.25, bubbleY - curR * 0.25),
           curR * 0.35,
-          whitePaint,
+          _gapSproutFillPaint,
         );
       } else {
         final popProg = (progress - 0.85) / 0.15;
@@ -1799,17 +2158,15 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
           final spX = bx + dir * (3 + p * 2.5) * popProg;
           final spY = magmaBedY - (5 + p * 6) * popProg;
           final spR = (2.0 * (1.0 - popProg)).clamp(0.5, 2.0);
-          final pPaint = (p % 2 == 0) ? whitePaint : orangePaint;
-          canvas.drawCircle(Offset(spX, spY), spR, pPaint);
+          _gapSproutFillPaint.color = (p % 2 == 0)
+              ? Colors.white
+              : const Color(0xFFFF6D00);
+          canvas.drawCircle(Offset(spX, spY), spR, _gapSproutFillPaint);
         }
       }
     }
 
     // 6. Floating Swirling Fire Embers, Cinders & Sparks 🔥
-    final sparkYellow = Paint()..color = const Color(0xFFFFF59D);
-    final sparkOrange = Paint()..color = const Color(0xFFFF9100);
-    final sparkRed = Paint()..color = const Color(0xFFFF3D00);
-
     for (int e = 0; e < 12; e++) {
       final normX = ((e * 0.11 + _time * 0.12) % 1.0);
       final ex = leftX + pitWidth * normX + math.sin(_time * 4.0 + e) * 4.0;
@@ -1817,17 +2174,14 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
       final dist = (y + 10.0 - ey).clamp(0.0, 75.0);
       final alpha = (1.0 - dist / 75.0).clamp(0.0, 0.95);
       final radius = 1.2 + (e % 3) * 0.7;
-      final pPaint = (e % 3 == 0)
-          ? sparkYellow
+      final baseColor = (e % 3 == 0)
+          ? const Color(0xFFFFF59D)
           : (e % 2 == 0)
-          ? sparkOrange
-          : sparkRed;
+          ? const Color(0xFFFF9100)
+          : const Color(0xFFFF3D00);
 
-      canvas.drawCircle(
-        Offset(ex, ey),
-        radius,
-        Paint()..color = pPaint.color.withValues(alpha: alpha),
-      );
+      _gapSproutFillPaint.color = baseColor.withValues(alpha: alpha);
+      canvas.drawCircle(Offset(ex, ey), radius, _gapSproutFillPaint);
     }
   }
 
@@ -1840,11 +2194,11 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
     final pitLeft = gap.x;
     final pitWidth = gap.width;
 
-    final sproutOffsets = [0.15, 0.38, 0.62, 0.85];
-    final eqFrequencies = [9.0, 14.0, 12.0, 15.0];
-    final eqPhases = [0.0, 1.4, 2.8, 0.9];
+    const sproutOffsets = [0.15, 0.38, 0.62, 0.85];
+    const eqFrequencies = [9.0, 14.0, 12.0, 15.0];
+    const eqPhases = [0.0, 1.4, 2.8, 0.9];
 
-    // 1. Towering Roaring Flame Pillars
+    // 1. Towering Explosive Lava Blast Plumes (churning molten magma globs + fire burst sprays, NO stiff popsicle sticks)
     for (int s = 0; s < sproutOffsets.length; s++) {
       final cx = pitLeft + pitWidth * sproutOffsets[s];
       final targetH =
@@ -1853,69 +2207,54 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
           0.50 + 0.50 * math.sin(_time * eqFrequencies[s] + eqPhases[s]).abs();
       final H = (targetH * eruptionScale * eqBounce).clamp(12.0, 145.0);
       final pillarBaseY = y + 18.0;
-      final pillarW = 16.0 + (H / 145.0) * 12.0;
+      final pillarW = 24.0 + (H / 145.0) * 16.0;
+      final sway = math.sin(_time * 11.0 + s * 1.8) * 9.0;
+      final curl = math.cos(_time * 9.0 + s * 2.2) * 7.0;
 
-      final sway = math.sin(_time * 11.0 + s * 1.8) * 7.0;
-      final curl = math.cos(_time * 9.0 + s * 2.2) * 5.0;
-
-      // Outer Inferno Pillar Flame (Red/Orange)
+      // Low wide billowing fire crown at magma surface
       _drawOrganicFlameTongue(
         canvas,
         baseX: cx,
         baseY: pillarBaseY,
-        baseWidth: pillarW,
-        height: H,
-        sway: sway,
+        baseWidth: pillarW * 1.3,
+        height: math.min(54.0, H * 0.48),
+        sway: sway * 0.45,
         curl: curl,
-        colors: const [
-          Color(0xFFFFF9C4), // White-hot liquid apex tip
-          Color(0xFFFFD600), // Intense solar gold
-          Color(0xFFFF6D00), // Blazing volcanic orange
-          Color(0xFFDD2C00), // Deep magma crimson
-        ],
-        stops: const [0.0, 0.25, 0.65, 1.0],
-        opacity: 0.95,
+        paletteId: 3,
       );
 
-      // Mid Flame Pillar Tongue (Solar Gold)
-      _drawOrganicFlameTongue(
-        canvas,
-        baseX: cx,
-        baseY: pillarBaseY,
-        baseWidth: pillarW * 0.65,
-        height: H * 0.88,
-        sway: sway * 0.85,
-        curl: curl * 0.85,
-        colors: const [
-          Color(0xFFFFFFFF),
-          Color(0xFFFFF59D),
-          Color(0xFFFFAB00),
-          Color(0xFFFF3D00),
-        ],
-        stops: const [0.0, 0.30, 0.70, 1.0],
-        opacity: 0.95,
-      );
-
-      // Inner White-Hot Magma Core Tongue
-      _drawOrganicFlameTongue(
-        canvas,
-        baseX: cx,
-        baseY: pillarBaseY,
-        baseWidth: pillarW * 0.35,
-        height: H * 0.72,
-        sway: sway * 0.6,
-        curl: curl * 0.6,
-        colors: const [Color(0xFFFFFFFF), Color(0xFFFFFDE7), Color(0xFFFFD54F)],
-        stops: const [0.0, 0.40, 1.0],
-        opacity: 0.95,
-      );
+      // Explosive surging molten lava globules erupting upward all the way to H
+      const magmaGlobCount = 10;
+      for (int g = 0; g < magmaGlobCount; g++) {
+        final frac = (g + 0.25) / magmaGlobCount;
+        final wiggle = math.sin(_time * 13.0 + s * 2.1 + g * 1.4) * (5.0 + frac * 14.0);
+        final gx = cx + sway * frac + wiggle;
+        final gy = pillarBaseY - frac * H;
+        final gr = (11.5 - frac * 6.0) * (0.85 + 0.2 * math.cos(g * 1.9));
+        final globColor = frac > 0.72
+            ? const Color(0xFFFFF9C4)
+            : (g.isEven ? const Color(0xFFFF9100) : const Color(0xFFFF3D00));
+        _gapSproutFillPaint.color = globColor.withValues(alpha: 0.92);
+        canvas.drawOval(
+          Rect.fromCenter(
+            center: Offset(gx, gy),
+            width: gr * 1.3,
+            height: gr * 1.5,
+          ),
+          _gapSproutFillPaint,
+        );
+        if (frac > 0.3) {
+          _gapSproutFillPaint.color = const Color(0xCCFFFFFF);
+          canvas.drawCircle(
+            Offset(gx - gr * 0.15, gy - gr * 0.15),
+            gr * 0.42,
+            _gapSproutFillPaint,
+          );
+        }
+      }
     }
 
     // 2. Leaping Molten Magma Droplets & Fire Cinder Showers
-    final sparkYellow = Paint()..color = const Color(0xFFFFFF8D);
-    final sparkOrange = Paint()..color = const Color(0xFFFF9800);
-    final sparkRed = Paint()..color = const Color(0xFFFF3D00);
-
     for (int s = 0; s < sproutOffsets.length; s++) {
       final cx = pitLeft + pitWidth * sproutOffsets[s];
       final targetH =
@@ -1925,30 +2264,29 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
       final H = targetH * eruptionScale * eqBounce;
       final topY = y + 18.0 - H;
 
-      final rng = math.Random((cx * 77 + s * 31).toInt());
       for (int p = 0; p < 5; p++) {
         final phase = (_time * 4.0 + p * 0.35 + s) % 1.5;
         final progress = phase / 1.5;
-        final spreadX = (rng.nextDouble() - 0.5) * 40.0 * progress;
+        final spreadRand = math.sin(s * 17.3 + p * 31.7) * 0.5;
+        final spreadX = spreadRand * 40.0 * progress;
         final sparkY =
             topY -
             (24.0 * math.sin(progress * math.pi)) +
             progress * progress * 22.0;
         final sparkX = cx + spreadX;
         final r = (2.6 * (1.0 - progress)).clamp(0.6, 2.6);
-        final pPaint = (p % 3 == 0)
-            ? sparkYellow
+        _gapSproutFillPaint.color = (p % 3 == 0)
+            ? const Color(0xFFFFFF8D)
             : (p % 2 == 0)
-            ? sparkOrange
-            : sparkRed;
+            ? const Color(0xFFFF9800)
+            : const Color(0xFFFF3D00);
 
-        canvas.drawCircle(Offset(sparkX, sparkY), r, pPaint);
+        canvas.drawCircle(Offset(sparkX, sparkY), r, _gapSproutFillPaint);
       }
     }
 
     // 3. Billowing Rising Smoke Plumes from Spouts
-    final smokePaint = Paint()
-      ..color = const Color(0xFF37474F).withValues(alpha: 0.28);
+    _gapSproutFillPaint.color = const Color(0xFF37474F).withValues(alpha: 0.28);
 
     for (int s = 0; s < sproutOffsets.length; s += 2) {
       final cx = pitLeft + pitWidth * sproutOffsets[s];
@@ -1964,7 +2302,7 @@ class Ground extends PositionComponent with HasGameReference<DinoGame> {
       final sX = cx + math.sin(_time * 3.0 + s) * (4.0 + sProg * 12.0);
       final sY = topY - 10 - sProg * 35.0;
       final sR = 5.0 + sProg * 9.0;
-      canvas.drawCircle(Offset(sX, sY), sR, smokePaint);
+      canvas.drawCircle(Offset(sX, sY), sR, _gapSproutFillPaint);
     }
   }
 }

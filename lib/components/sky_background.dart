@@ -82,6 +82,21 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
     ..style = ui.PaintingStyle.stroke;
   final Path _heatWavePath = Path();
   final Path _lightningBoltPath = Path();
+  final Path _godRayPath = Path();
+  final Path _midgroundPath = Path();
+  final Path _cloudPath = Path();
+  final Paint _godRayPaint = Paint();
+  final Paint _midgroundBackPaint = Paint();
+  final Paint _midgroundHighlightPaint = Paint();
+  final Paint _cloudShadowPaint = Paint();
+  final Paint _cloudFillPaint = Paint();
+  final Paint _cloudHighlightPaint = Paint()
+    ..style = ui.PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..strokeWidth = 1.8;
+  final Map<String, ui.Picture> _cloudPictures = {};
+  Shader? _stormCeilingShader;
+  double _stormCeilingWidth = -1;
 
   Future<ui.Image?> _loadImageSafely(List<String> paths) async {
     for (final path in paths) {
@@ -151,6 +166,10 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
 
   @override
   void onRemove() {
+    for (final pic in _cloudPictures.values) {
+      pic.dispose();
+    }
+    _cloudPictures.clear();
     for (final img in _bakedSeamlessImages) {
       img.dispose();
     }
@@ -212,14 +231,14 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
       );
     }
 
-    // Spawn initial clouds
-    for (int i = 0; i < 6; i++) {
+    // Spawn initial parallax clouds
+    for (int i = 0; i < 8; i++) {
       _clouds.add(
         _Cloud(
           x: _rng.nextDouble() * size.x,
-          y: 20 + _rng.nextDouble() * (size.y * 0.3),
-          width: 60 + _rng.nextDouble() * 80,
-          speed: 8 + _rng.nextDouble() * 15,
+          y: 18 + _rng.nextDouble() * (size.y * 0.28),
+          width: 56 + _rng.nextDouble() * 68,
+          speed: 14 + _rng.nextDouble() * 18,
         ),
       );
     }
@@ -332,11 +351,14 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
       }
     }
 
+    final cloudRunBoost = game.state == GameState.playing
+        ? game.speedManager.currentSpeed * 0.085
+        : 0.0;
     for (final cloud in _clouds) {
-      cloud.x -= cloud.speed * dt;
-      if (cloud.x + cloud.width < -30) {
-        cloud.x = size.x + 30;
-        cloud.y = 15 + _rng.nextDouble() * (size.y * 0.35);
+      cloud.x -= (cloud.speed + cloudRunBoost) * dt;
+      if (cloud.x + cloud.width < -40) {
+        cloud.x = size.x + 30 + _rng.nextDouble() * 60;
+        cloud.y = 16 + _rng.nextDouble() * (size.y * 0.28);
       }
     }
 
@@ -580,34 +602,31 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
           );
           canvas.restore();
 
-          // Luminous Atmospheric Re-entry shockwave glow rim around aperture
+          // Luminous Atmospheric Re-entry shockwave glow rim around aperture (zero blur overhead)
           final rimAlpha = (1.0 - easeT * 0.7).clamp(0.0, 1.0);
-          final glowPaint = Paint()
-            ..color = const Color(0xFF40C4FF).withValues(alpha: rimAlpha * 0.85)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 10.0 * (1.0 - easeT * 0.5)
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12);
-          canvas.drawPath(revealPath, glowPaint);
+          _strokeWorkPaint
+            ..color = const Color(0xFF40C4FF).withValues(alpha: rimAlpha * 0.32)
+            ..strokeWidth = 18.0 * (1.0 - easeT * 0.5);
+          canvas.drawPath(revealPath, _strokeWorkPaint);
 
-          final coreBorder = Paint()
+          _strokeWorkPaint
             ..color = const Color(0xFFFFF9C4).withValues(alpha: rimAlpha)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 3.0 * (1.0 - easeT * 0.5);
-          canvas.drawPath(revealPath, coreBorder);
+            ..strokeWidth = 3.2 * (1.0 - easeT * 0.5);
+          canvas.drawPath(revealPath, _strokeWorkPaint);
 
-          // Atmospheric center flash rays on initial expansion
+          // Atmospheric center flash rays on initial expansion (soft gradient halo, zero blur)
           if (revealT < 0.45) {
             final flashAlpha = (1.0 - (revealT / 0.45)).clamp(0.0, 1.0);
-            final flashPaint = Paint()
-              ..color = const Color(
-                0xFFFFE082,
-              ).withValues(alpha: flashAlpha * 0.6)
-              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 24);
-            canvas.drawCircle(
-              Offset(cx, cy),
-              50.0 + revealT * 200.0,
-              flashPaint,
-            );
+            final rFlash = 65.0 + revealT * 215.0;
+            final flashRect = Rect.fromCircle(center: Offset(cx, cy), radius: rFlash);
+            _workPaint.shader = RadialGradient(
+              colors: [
+                const Color(0xFFFFE082).withValues(alpha: flashAlpha * 0.65),
+                const Color(0x00FFE082),
+              ],
+            ).createShader(flashRect);
+            canvas.drawCircle(Offset(cx, cy), rFlash, _workPaint);
+            _workPaint.shader = null;
           }
         }
       }
@@ -709,11 +728,8 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
               0.0,
               1.0,
             );
-        canvas.drawCircle(
-          Offset(star.x, star.y),
-          1.5,
-          Paint()..color = Colors.white.withValues(alpha: starAlpha),
-        );
+        _workPaint.color = Colors.white.withValues(alpha: starAlpha);
+        canvas.drawCircle(Offset(star.x, star.y), 1.5, _workPaint);
       }
     }
 
@@ -722,34 +738,31 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
       _drawSun(canvas, size.x, skyBrightness);
     }
 
-    // Clouds (Procedural fallback only)
-    if (_desertBgImage == null &&
-        _rainBgImage == null &&
-        _forestBgImage == null &&
-        _iceBgImage == null &&
-        _volcanoBgImage == null &&
-        _cosmosBgImage == null) {
-      final cloudAlpha = skyBrightness > 0.2 ? 0.75 : 0.2;
+    // Moving volumetric clouds during gameplay across daytime/twilight worlds
+    if (game.state != GameState.menu && currentBiome != 'COSMOS') {
+      final cloudAlpha = currentBiome == 'VOLCANO' ? 0.32 : 0.78;
       for (final cloud in _clouds) {
-        _drawCloud(canvas, cloud, cloudAlpha);
+        _drawCloud(canvas, cloud, cloudAlpha, biome: currentBiome);
       }
     }
 
     // Rain & Lightning Bolt
     if (game.biomeManager.isRaining && _rainDrops.isNotEmpty) {
       final stormCeiling = Rect.fromLTWH(0, 0, size.x, 110);
-      canvas.drawRect(
-        stormCeiling,
-        Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              const Color(0xFF1F2833).withValues(alpha: 0.85),
-              const Color(0xFF1F2833).withValues(alpha: 0.0),
-            ],
-          ).createShader(stormCeiling),
-      );
+      if (_stormCeilingWidth != size.x || _stormCeilingShader == null) {
+        _stormCeilingWidth = size.x;
+        _stormCeilingShader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            const Color(0xFF1F2833).withValues(alpha: 0.85),
+            const Color(0xFF1F2833).withValues(alpha: 0.0),
+          ],
+        ).createShader(stormCeiling);
+      }
+      _workPaint.shader = _stormCeilingShader;
+      canvas.drawRect(stormCeiling, _workPaint);
+      _workPaint.shader = null;
 
       for (int i = 0; i < _rainDrops.length; i++) {
         final drop = _rainDrops[i];
@@ -1535,13 +1548,12 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
         ..strokeWidth = 2.0
         ..style = ui.PaintingStyle.stroke,
     );
-    // Soft shadow below the ridge
+    // Soft shadow below the ridge (zero MaskFilter blur)
     canvas.drawPath(
       ridgePath,
       Paint()
-        ..color = const Color(0xFF9E6E1C).withValues(alpha: 0.40)
-        ..strokeWidth = 3.5
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5)
+        ..color = const Color(0xFF9E6E1C).withValues(alpha: 0.30)
+        ..strokeWidth = 5.0
         ..style = ui.PaintingStyle.stroke,
     );
 
@@ -2489,6 +2501,8 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
         _drawDesertArtwork(canvas, size.x, yGround);
         canvas.restore();
       }
+      _drawMidgroundDepthStructures(canvas, biome);
+      _drawVolumetricGodRays(canvas, biome);
       _drawDesertAtmosphereImmersion(canvas, yGround);
       return;
     }
@@ -2496,6 +2510,8 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
     if (biome == 'RAIN') {
       if (_rainBgImage != null) {
         _drawTiledParallaxImage(canvas, _rainBgImage!, mirrorTiling: true);
+        _drawMidgroundDepthStructures(canvas, biome);
+        _drawVolumetricGodRays(canvas, biome);
         _drawRainAtmosphere(canvas, size.x, yGround);
         return;
       } else {
@@ -2513,24 +2529,32 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
 
     if (_forestBgImage != null && biome == 'FOREST') {
       _drawTiledParallaxImage(canvas, _forestBgImage!, mirrorTiling: true);
+      _drawMidgroundDepthStructures(canvas, biome);
+      _drawVolumetricGodRays(canvas, biome);
       _drawForestAtmosphere(canvas, size.x, yGround);
       return;
     }
 
     if (_iceBgImage != null && biome == 'ICE') {
       _drawTiledParallaxImage(canvas, _iceBgImage!, mirrorTiling: true);
+      _drawMidgroundDepthStructures(canvas, biome);
+      _drawVolumetricGodRays(canvas, biome);
       _drawIceAtmosphere(canvas, size.x, yGround);
       return;
     }
 
     if (_volcanoBgImage != null && biome == 'VOLCANO') {
       _drawTiledParallaxImage(canvas, _volcanoBgImage!, mirrorTiling: true);
+      _drawMidgroundDepthStructures(canvas, biome);
+      _drawVolumetricGodRays(canvas, biome);
       _drawVolcanoAtmosphere(canvas, size.x, yGround);
       return;
     }
 
     if (_cosmosBgImage != null && biome == 'COSMOS') {
       _drawTiledParallaxImage(canvas, _cosmosBgImage!, mirrorTiling: true);
+      _drawMidgroundDepthStructures(canvas, biome);
+      _drawVolumetricGodRays(canvas, biome);
       _drawCosmosAtmosphere(canvas, size.x, yGround);
       return;
     }
@@ -2543,6 +2567,108 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
     canvas.translate(tileW, 0);
     _drawBiomeLandscape(canvas, biome, yGround);
     canvas.restore();
+  }
+
+  /// Soft feathered volumetric light shafts behind gameplay props (Mario Wonder mood).
+  void _drawVolumetricGodRays(Canvas canvas, String biome) {
+    if (game.state == GameState.menu || game.state == GameState.spaceMode) {
+      return;
+    }
+    final w = size.x;
+    final h = game.ground.groundY + 8.0;
+    if (w <= 0 || h <= 0) return;
+
+    final rayColor = switch (biome) {
+      'DESERT' => const Color(0xFFFFF2BC),
+      'FOREST' => const Color(0xFFE6FFB8),
+      'RAIN' || 'STORM' => const Color(0xFFBAEFFF),
+      'ICE' => const Color(0xFFE2FBFF),
+      'VOLCANO' => const Color(0xFFFFB46B),
+      'COSMOS' => const Color(0xFFDFBFFF),
+      _ => const Color(0xFFFFF2BC),
+    };
+
+    for (int i = 0; i < 3; i++) {
+      final sway = math.sin(_time * 0.45 + i * 2.1) * 18.0;
+      final topCenter = w * (0.18 + i * 0.29) + sway;
+      final coreTopW = 28.0 + (i % 2) * 16.0;
+      final botCenter = topCenter + h * 0.46;
+
+      // Multi-band feathered soft falloff so beams glow without hard polygon edges
+      for (int layer = 0; layer < 3; layer++) {
+        final expand = (2 - layer) * 34.0;
+        final alpha = layer == 0 ? 0.045 : (layer == 1 ? 0.065 : 0.075);
+        final topHalf = coreTopW * 0.5 + expand;
+        final botHalf = coreTopW * 0.95 + expand * 1.35;
+
+        _godRayPaint.shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            rayColor.withValues(alpha: alpha),
+            rayColor.withValues(alpha: alpha * 0.45),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.58, 1.0],
+        ).createShader(Rect.fromLTWH(0, 0, w, h));
+
+        _godRayPath
+          ..reset()
+          ..moveTo(topCenter - topHalf, 0)
+          ..lineTo(topCenter + topHalf, 0)
+          ..lineTo(botCenter + botHalf, h)
+          ..lineTo(botCenter - botHalf, h)
+          ..close();
+        canvas.drawPath(_godRayPath, _godRayPaint);
+      }
+    }
+    _godRayPaint.shader = null;
+  }
+
+  /// Gentle depth-hazed horizon rolling hills behind the foreground trail
+  /// to blend the distant backdrop cleanly into the track without ghost pillars.
+  void _drawMidgroundDepthStructures(Canvas canvas, String biome) {
+    if (game.state == GameState.menu || game.state == GameState.spaceMode) {
+      return;
+    }
+    final w = size.x;
+    final baseY = game.ground.groundY + 6.0;
+    if (w <= 0 || baseY <= 40) return;
+
+    final (backColor, rimColor) = switch (biome) {
+      'DESERT' => (const Color(0x1FD98658), const Color(0x1CFFE2A6)),
+      'FOREST' => (const Color(0x22357C47), const Color(0x1CB8FF8E)),
+      'RAIN' || 'STORM' => (const Color(0x20296E7E), const Color(0x1A9EEFFF)),
+      'ICE' => (const Color(0x247AC6E6), const Color(0x24FFFFFF)),
+      'VOLCANO' => (const Color(0x265C2729), const Color(0x1CFF8A42)),
+      'COSMOS' => (const Color(0x244F3B99), const Color(0x1E9BFFF4)),
+      _ => (const Color(0x1FD98658), const Color(0x1CFFE2A6)),
+    };
+
+    _midgroundBackPaint.color = backColor;
+    _midgroundHighlightPaint.color = rimColor;
+
+    const hillPeriod = 340.0;
+    final hillShift = (_bgScrollOffset * 2.2) % hillPeriod;
+    _midgroundPath.reset();
+    _midgroundPath.moveTo(-hillPeriod, baseY);
+    for (double x = -hillPeriod - hillShift; x <= w + hillPeriod; x += hillPeriod) {
+      _midgroundPath.quadraticBezierTo(
+        x + hillPeriod * 0.28,
+        baseY - 42.0,
+        x + hillPeriod * 0.55,
+        baseY - 16.0,
+      );
+      _midgroundPath.quadraticBezierTo(
+        x + hillPeriod * 0.80,
+        baseY - 34.0,
+        x + hillPeriod,
+        baseY - 10.0,
+      );
+    }
+    _midgroundPath.lineTo(w + hillPeriod, baseY);
+    _midgroundPath.close();
+    canvas.drawPath(_midgroundPath, _midgroundBackPaint);
   }
 
   void _drawBiomeLandscape(Canvas canvas, String biome, double yGround) {
@@ -2695,17 +2821,15 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
         stops: [0.0, 0.45, 1.0],
       );
       final calderaGlowPaint = Paint()
-        ..shader = calderaGradient.createShader(calderaRect)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
+        ..shader = calderaGradient.createShader(calderaRect);
       canvas.drawOval(calderaRect, calderaGlowPaint);
 
       // 6. Multi-Branching Cascading Lava Rivers Down Slopes
       final lavaOuterPaint = Paint()
-        ..color = const Color(0xFFFF3D00)
-        ..strokeWidth = 6.0
+        ..color = const Color(0x88FF3D00)
+        ..strokeWidth = 9.0
         ..style = ui.PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
+        ..strokeCap = StrokeCap.round;
 
       final lavaMidPaint = Paint()
         ..color = const Color(0xFFFF9100)
@@ -2788,14 +2912,11 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
       drawLavaRiver(riv3);
       drawLavaRiver(riv4);
 
-      // 7. Eruption Volumetric Smoke Plumes rising from Caldera
+      // 7. Eruption Volumetric Smoke Plumes rising from Caldera (layered radial haze, zero blur overhead)
       final smokePaint = Paint()
-        ..color = const Color(0xFF1E1010).withValues(alpha: 0.65)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 15);
-
+        ..color = const Color(0xFF1E1010).withValues(alpha: 0.45);
       final smokeGlowPaint = Paint()
-        ..color = const Color(0xFFFF3D00).withValues(alpha: 0.35)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 22);
+        ..color = const Color(0xFFFF3D00).withValues(alpha: 0.22);
 
       // Animated rising smoke clouds
       final t = _time * 1.5;
@@ -2932,76 +3053,87 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
 
     for (int k = 0; k < flareDistance.length; k++) {
       final fPos = sunCenter + flareDir * flareDistance[k];
-      final fPaint = Paint()
-        ..color = flareColors[k]
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
-      canvas.drawCircle(fPos, flareSizes[k], fPaint);
+      _workPaint.color = flareColors[k].withValues(alpha: flareColors[k].a * 0.45);
+      canvas.drawCircle(fPos, flareSizes[k] * 1.35, _workPaint);
+      _workPaint.color = flareColors[k];
+      canvas.drawCircle(fPos, flareSizes[k] * 0.85, _workPaint);
     }
   }
 
-  void _drawCloud(Canvas canvas, _Cloud cloud, double alpha) {
-    final w = cloud.width;
-    final h = w * 0.45;
-    final cx = cloud.x;
-    final cy = cloud.y;
+  ui.Picture _getCloudPicture(String biome, double alpha) {
+    final key = '$biome|${(alpha * 100).round()}';
+    return _cloudPictures.putIfAbsent(key, () {
+      const w = 100.0;
+      const h = 44.0;
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      _cloudPath
+        ..reset()
+        ..addRRect(
+          RRect.fromRectAndRadius(
+            const Rect.fromLTWH(0, h * 0.36, w, h * 0.64),
+            const Radius.circular(h * 0.32),
+          ),
+        )
+        ..addOval(
+          Rect.fromCircle(center: const Offset(w * 0.28, h * 0.40), radius: h * 0.40),
+        )
+        ..addOval(
+          Rect.fromCircle(center: const Offset(w * 0.52, h * 0.28), radius: h * 0.50),
+        )
+        ..addOval(
+          Rect.fromCircle(center: const Offset(w * 0.76, h * 0.44), radius: h * 0.36),
+        );
 
+      canvas.save();
+      canvas.translate(0, 3.0);
+      _cloudShadowPaint.color = const Color(0xFF1A283A).withValues(alpha: alpha * 0.10);
+      canvas.drawPath(_cloudPath, _cloudShadowPaint);
+      canvas.restore();
+
+      final (topTone, botTone) = switch (biome) {
+        'DESERT' => (const Color(0xFFFFFCF2), const Color(0xFFFFE5B8)),
+        'VOLCANO' => (const Color(0xFFFFD0B3), const Color(0xFFB36857)),
+        'RAIN' || 'STORM' => (const Color(0xFFF2FAFF), const Color(0xFFBED8E8)),
+        _ => (const Color(0xFFFFFFFF), const Color(0xFFD6F3FF)),
+      };
+
+      const bounds = Rect.fromLTWH(0, 0, w, h * 1.1);
+      _cloudFillPaint.shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          topTone.withValues(alpha: alpha),
+          botTone.withValues(alpha: alpha * 0.90),
+        ],
+      ).createShader(bounds);
+      canvas.drawPath(_cloudPath, _cloudFillPaint);
+      _cloudFillPaint.shader = null;
+
+      _cloudHighlightPaint.color = Colors.white.withValues(alpha: alpha * 0.85);
+      canvas.drawArc(
+        Rect.fromCircle(center: const Offset(w * 0.52, h * 0.28), radius: h * 0.47),
+        math.pi * 1.12,
+        math.pi * 0.76,
+        false,
+        _cloudHighlightPaint,
+      );
+      return recorder.endRecording();
+    });
+  }
+
+  void _drawCloud(
+    Canvas canvas,
+    _Cloud cloud,
+    double alpha, {
+    String biome = 'DESERT',
+  }) {
+    final pic = _getCloudPicture(biome, alpha);
     canvas.save();
-    canvas.translate(cx, cy);
-
-    final shadowPaint = Paint()
-      ..color = Colors.black.withValues(alpha: alpha * 0.12)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromLTWH(w * 0.05, h * 0.45, w * 0.9, h * 0.55),
-        Radius.circular(h * 0.28),
-      ),
-      shadowPaint,
-    );
-
-    final cloudPath = Path();
-    cloudPath.addRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromLTWH(0, h * 0.35, w, h * 0.65),
-        Radius.circular(h * 0.32),
-      ),
-    );
-    cloudPath.addOval(
-      Rect.fromCircle(center: Offset(w * 0.28, h * 0.4), radius: h * 0.42),
-    );
-    cloudPath.addOval(
-      Rect.fromCircle(center: Offset(w * 0.52, h * 0.28), radius: h * 0.52),
-    );
-    cloudPath.addOval(
-      Rect.fromCircle(center: Offset(w * 0.76, h * 0.45), radius: h * 0.38),
-    );
-
-    final cloudGradient = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: [
-        Colors.white.withValues(alpha: alpha),
-        const Color(0xFFE0F7FA).withValues(alpha: alpha * 0.85),
-      ],
-    );
-    final bounds = Rect.fromLTWH(0, 0, w, h * 1.1);
-    canvas.drawPath(
-      cloudPath,
-      Paint()..shader = cloudGradient.createShader(bounds),
-    );
-
-    final highlightPaint = Paint()
-      ..color = Colors.white.withValues(alpha: alpha * 0.8)
-      ..style = ui.PaintingStyle.stroke
-      ..strokeWidth = 1.8;
-    canvas.drawArc(
-      Rect.fromCircle(center: Offset(w * 0.52, h * 0.28), radius: h * 0.50),
-      math.pi * 1.1,
-      math.pi * 0.8,
-      false,
-      highlightPaint,
-    );
-
+    canvas.translate(cloud.x, cloud.y);
+    final sx = cloud.width / 100.0;
+    canvas.scale(sx, sx);
+    canvas.drawPicture(pic);
     canvas.restore();
   }
 
@@ -3237,14 +3369,16 @@ class SkyBackground extends PositionComponent with HasGameReference<DinoGame> {
     final mushStalk = Paint()
       ..color = const Color(0xFFB2EBF2)
       ..strokeWidth = 1.6;
+    final mushGlow = Paint()
+      ..color = const Color(0x5500E5FF);
     final mushCap = Paint()
-      ..color = const Color(0xFF00E5FF)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2);
+      ..color = const Color(0xFF00E5FF);
 
     for (int m = 0; m < 4; m++) {
       final mx = 45.0 + m * 10.0;
       canvas.drawLine(Offset(mx, -75), Offset(mx, -83), mushStalk);
-      canvas.drawCircle(Offset(mx, -83), 3.5, mushCap);
+      canvas.drawCircle(Offset(mx, -83), 5.2, mushGlow);
+      canvas.drawCircle(Offset(mx, -83), 3.2, mushCap);
     }
 
     canvas.restore();

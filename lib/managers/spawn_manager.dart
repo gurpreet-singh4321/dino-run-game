@@ -9,6 +9,7 @@ import '../components/collectible.dart';
 import '../components/meteor.dart';
 import '../components/falling_stone.dart';
 import '../components/rolling_ball.dart';
+import '../components/platform_block.dart';
 
 class SpawnManager extends Component with HasGameReference<DinoGame> {
   static const maxSpacePickups = 48;
@@ -34,8 +35,10 @@ class SpawnManager extends Component with HasGameReference<DinoGame> {
 
   double obstacleTimer = 0;
   double coinTimer = 0;
+  double platformTimer = 2.0;
   double meteorTimer = 0;
   int _spacePatternIndex = 0;
+  int _chunkPatternIndex = 0;
   final math.Random _rng;
   SpawnManager({int? seed}) : _rng = math.Random(seed);
 
@@ -44,12 +47,26 @@ class SpawnManager extends Component with HasGameReference<DinoGame> {
   final List<Meteor> _meteors = [];
   final List<FallingStone> _fallingStones = [];
   final List<PositionComponent> _groundHazards = [];
+  final List<PlatformBlock> _platforms = [];
+  final List<QuestionBlock> _questionBlocks = [];
   List<PositionComponent> get groundHazards =>
       List.unmodifiable(_groundHazards);
+  List<PlatformBlock> get platforms => List.unmodifiable(_platforms);
+  List<QuestionBlock> get questionBlocks => List.unmodifiable(_questionBlocks);
 
   void registerGroundHazard(PositionComponent hazard) {
     _groundHazards.add(hazard);
     game.world.add(hazard);
+  }
+
+  void registerPlatform(PlatformBlock platform) {
+    _platforms.add(platform);
+    game.world.add(platform);
+  }
+
+  void registerQuestionBlock(QuestionBlock block) {
+    _questionBlocks.add(block);
+    game.world.add(block);
   }
 
   CollectibleType? _lastPowerupType;
@@ -75,6 +92,12 @@ class SpawnManager extends Component with HasGameReference<DinoGame> {
     );
     _groundHazards.removeWhere(
       (h) => h.isRemoved || h.isRemoving || h.parent == null,
+    );
+    _platforms.removeWhere(
+      (p) => p.isRemoved || p.isRemoving || p.parent == null,
+    );
+    _questionBlocks.removeWhere(
+      (q) => q.isRemoved || q.isRemoving || q.parent == null,
     );
   }
 
@@ -117,6 +140,16 @@ class SpawnManager extends Component with HasGameReference<DinoGame> {
       _spawnCollectible();
       coinTimer = 1.6 + _rng.nextDouble() * 1.6;
     }
+
+    platformTimer -= dt;
+    if (platformTimer <= 0) {
+      if (_isTooCloseToExistingObstacle()) {
+        platformTimer = 0.4;
+      } else {
+        _spawnElevatedRoute();
+        platformTimer = 3.8 + _rng.nextDouble() * 2.0;
+      }
+    }
   }
 
   void _updateDesertJourney() {
@@ -140,6 +173,8 @@ class SpawnManager extends Component with HasGameReference<DinoGame> {
           final rock =
               Obstacle(type: beat.obstacle!, speed: DesertJourney.speed)
                 ..size = Vector2(beat.width, beat.height)
+                ..enableFrogAi = false
+                ..enableFurballAi = false
                 ..position = Vector2(x, floor - beat.height)
                 ..entranceTimer = 1;
           if (beat.obstacle == ObstacleType.pillar) {
@@ -176,7 +211,118 @@ class SpawnManager extends Component with HasGameReference<DinoGame> {
         return true;
       }
     }
+    for (final plat in _platforms) {
+      if (plat.position.x + plat.size.x > screenRight - minDistance) {
+        return true;
+      }
+    }
     return false;
+  }
+
+  void _spawnElevatedRoute() {
+    final startX = game.size.x + 36;
+    final groundY = game.ground.groundY;
+    const platH = 30.0;
+    final layer1Y = groundY - 72.0;
+    final layer2Y = groundY - 134.0;
+    final layer3Y = groundY - 196.0;
+
+    final coinType = (game.difficultyProgress >= 10000)
+        ? CollectibleType.doubleCoin
+        : CollectibleType.coin;
+
+    void addCoinArc(double x, double width, double baseTopY, {int count = 4}) {
+      for (int i = 0; i < count; i++) {
+        final t = count <= 1 ? 0.5 : i / (count - 1);
+        final cx = x + 16 + t * (width - 32);
+        final cy = baseTopY - 34.0 - math.sin(t * math.pi) * 20.0;
+        final coin = Collectible(
+          collectType: coinType,
+          position: Vector2(cx, cy),
+        );
+        game.world.add(coin);
+        _coins.add(coin);
+      }
+    }
+
+    void addPlatform(double x, double width, double topY) {
+      final platform = PlatformBlock(
+        position: Vector2(x, topY),
+        size: Vector2(width, platH),
+      );
+      registerPlatform(platform);
+    }
+
+    void addCrate(double x, double y) {
+      final crate = RelicCrate(position: Vector2(x, y));
+      registerQuestionBlock(crate);
+    }
+
+    final pattern = _chunkPatternIndex;
+    _chunkPatternIndex = (_chunkPatternIndex + 1 + _rng.nextInt(2)) % 4;
+
+    switch (pattern) {
+      case 0:
+        // 3-Layer Staircase Ascent: Layer 1 -> Layer 2 -> Layer 3 with Sky Relic Crate
+        addPlatform(startX, 130, layer1Y);
+        addCoinArc(startX, 130, layer1Y, count: 3);
+
+        addPlatform(startX + 152, 135, layer2Y);
+        addCoinArc(startX + 152, 135, layer2Y, count: 3);
+
+        addPlatform(startX + 308, 145, layer3Y);
+        addCoinArc(startX + 308, 145, layer3Y, count: 4);
+        addCrate(startX + 308 + 54, layer3Y - 62);
+        break;
+
+      case 1:
+        // Twin Sky Bridges (Layer 1 & Layer 2) + Ground Creature Threat Below
+        addPlatform(startX, 165, layer1Y);
+        addCoinArc(startX, 165, layer1Y, count: 4);
+
+        addPlatform(startX + 135, 170, layer2Y);
+        addCoinArc(startX + 135, 170, layer2Y, count: 4);
+        addCrate(startX + 205, layer2Y - 64);
+
+        final critter = Obstacle(
+          type: _rng.nextBool() ? ObstacleType.rock : ObstacleType.bush,
+          speed: game.speedManager.currentSpeed,
+        )..size = Vector2(56, 46);
+        critter.position = Vector2(startX + 190, groundY - critter.size.y);
+        registerGroundHazard(critter);
+        break;
+
+      case 2:
+        // Tier 1 Step -> Tier 3 Sky Terrace + Scattered Mid-Air Crate
+        addPlatform(startX, 115, layer1Y);
+        addCoinArc(startX, 115, layer1Y, count: 3);
+
+        addCrate(startX + 165, layer2Y - 40);
+
+        addPlatform(startX + 230, 165, layer3Y);
+        addCoinArc(startX + 230, 165, layer3Y, count: 4);
+        break;
+
+      default:
+        // Multi-Layer Canyon/Abyss Crossing (Layer 1 -> Layer 2 -> Layer 1)
+        if (game.difficultyProgress > 220) {
+          game.ground.addGap(startX + 55, 225);
+        }
+        addPlatform(startX, 115, layer1Y);
+        addCoinArc(startX, 115, layer1Y, count: 3);
+
+        addPlatform(startX + 135, 125, layer2Y);
+        addCoinArc(startX + 135, 125, layer2Y, count: 3);
+        addCrate(startX + 178, layer2Y - 66);
+
+        addPlatform(startX + 280, 120, layer1Y);
+        addCoinArc(startX + 280, 120, layer1Y, count: 3);
+        break;
+    }
+
+    // Keep independent obstacles & coin arcs cleanly clear of this chunk
+    obstacleTimer = math.max(obstacleTimer, 2.2);
+    coinTimer = math.max(coinTimer, 2.0);
   }
 
   void _updateMeteorSpawning(double dt) {
@@ -546,16 +692,25 @@ class SpawnManager extends Component with HasGameReference<DinoGame> {
     for (final f in _fallingStones) {
       f.removeFromParent();
     }
+    for (final p in _platforms) {
+      p.removeFromParent();
+    }
+    for (final q in _questionBlocks) {
+      q.removeFromParent();
+    }
     _obstacles.clear();
     _coins.clear();
     _fallingStones.clear();
     _groundHazards.clear();
+    _platforms.clear();
+    _questionBlocks.clear();
     game.ground.clearGaps();
   }
 
   void resumeGroundSpawning() {
     obstacleTimer = 1.5;
     coinTimer = 0.8;
+    platformTimer = 2.8;
   }
 
   void clearMeteors() {
@@ -572,6 +727,7 @@ class SpawnManager extends Component with HasGameReference<DinoGame> {
     clearMeteors();
     obstacleTimer = 1.8;
     coinTimer = 1.0;
+    platformTimer = 2.0;
     meteorTimer = 0;
     _spacePatternIndex = 0;
   }

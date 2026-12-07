@@ -109,7 +109,7 @@ class _AnimatedDinoPreviewState extends State<AnimatedDinoPreview>
     onTap: widget.interactive
         ? () {
             if (!_quiet && skin is NewDinoSkin) {
-              const beats = [12.9, 16.2, 19.2, 22.7];
+              const beats = [13.2, 16.4, 19.6, 22.9];
               (skin as NewDinoSkin).motion.idleTime = beats[_hello % beats.length];
             }
             setState(() => _hello++);

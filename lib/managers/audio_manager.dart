@@ -55,15 +55,20 @@ class AudioManager {
   static double _currentVolume = 0.6;
   static _BgmMode _mode = _BgmMode.none;
   static String? _currentTrack;
+  static bool _currentLoop = false;
   static bool _paused = false;
   static bool _hasLoadedSource = false;
   static int _generation = 0;
   static Future<void> _opChain = Future<void>.value();
   static BgmBackend? _bgmPlayer;
   static StreamSubscription<void>? _playerCompleteSub;
+  static final Map<String, int> _lastSfxMs = <String, int>{};
 
   @visibleForTesting
   static BgmBackend Function() backendFactory = _FlameBgmBackend.new;
+
+  @visibleForTesting
+  static void Function(String fileName, double volume)? sfxHandlerForTest;
 
   static double get volume => _currentVolume;
   @visibleForTesting
@@ -91,10 +96,13 @@ class AudioManager {
     _currentVolume = initialVolume;
     _mode = _BgmMode.none;
     _currentTrack = null;
+    _currentLoop = false;
     _paused = false;
     _hasLoadedSource = false;
     _generation++;
     backendFactory = _FlameBgmBackend.new;
+    sfxHandlerForTest = null;
+    _lastSfxMs.clear();
     _opChain = Future<void>.value();
   }
 
@@ -105,6 +113,23 @@ class AudioManager {
       'pixel_jump.mp3',
       'biome_sting.wav',
       'milestone_chime.wav',
+      'sfx_button.wav',
+      'sfx_coin.wav',
+      'sfx_double_jump.wav',
+      'sfx_frog_hop.wav',
+      'sfx_game_over.wav',
+      'sfx_hit.wav',
+      'sfx_jump.wav',
+      'sfx_land.wav',
+      'sfx_near_miss.wav',
+      'sfx_powerup.wav',
+      'sfx_rocket_launch.wav',
+      'sfx_roll_slam.wav',
+      'sfx_shield_break.wav',
+      'sfx_smash.wav',
+      'sfx_spin_dash.wav',
+      'sfx_splash_blast.wav',
+      'sfx_upgrade.wav',
     ]);
   }
 
@@ -153,22 +178,24 @@ class AudioManager {
 
     if (_hasLoadedSource &&
         _currentTrack == fileName &&
+        _currentLoop == loop &&
         player.state == PlayerState.playing) {
       return;
     }
 
-    _currentTrack = fileName;
-    if (_hasLoadedSource &&
-        (player.state == PlayerState.playing ||
-            player.state == PlayerState.paused)) {
+    if (_hasLoadedSource ||
+        player.state == PlayerState.playing ||
+        player.state == PlayerState.paused) {
       await player.stop();
       _hasLoadedSource = false;
     }
     if (generation != _generation || _paused) return;
 
+    _currentTrack = fileName;
+    _currentLoop = loop;
     await player.setReleaseMode(loop ? ReleaseMode.loop : ReleaseMode.stop);
     await player.play(AssetSource('audio/$fileName'), volume: _currentVolume);
-    _hasLoadedSource = player.state == PlayerState.playing;
+    _hasLoadedSource = true;
 
     if (_mode == _BgmMode.gameplay && fileName == 'pixel_jump_1.mp3') {
       _playerCompleteSub = player.onPlayerComplete.listen((_) {
@@ -235,6 +262,9 @@ class AudioManager {
 
   /// Play game over song (one_more_try.mp3) looping indefinitely.
   static Future<void> playGameOverBgm() {
+    if (_mode == _BgmMode.gameOver && !_paused && _hasLoadedSource) {
+      return ensureAudioPlaying();
+    }
     _mode = _BgmMode.gameOver;
     _paused = false;
     final gen = ++_generation;
@@ -247,7 +277,6 @@ class AudioManager {
   static Future<void> playGameplayBgm() {
     _mode = _BgmMode.gameplay;
     _paused = false;
-    _currentTrack = 'pixel_jump_1.mp3';
     final gen = ++_generation;
     return _enqueue(() async {
       await _startTrack('pixel_jump_1.mp3', loop: false, generation: gen);
@@ -285,6 +314,7 @@ class AudioManager {
     _mode = _BgmMode.none;
     _paused = false;
     _currentTrack = null;
+    _currentLoop = false;
     _hasLoadedSource = false;
     _generation++;
     return _enqueue(() async {
@@ -296,45 +326,126 @@ class AudioManager {
 
   // --- Sound Effects & UI Audio Helpers ---
 
+  static void _playSfx(
+    String fileName, {
+    double volumeScale = 1.0,
+    int cooldownMs = 0,
+  }) {
+    if (_currentVolume <= 0) return;
+    if (cooldownMs > 0) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final prev = _lastSfxMs[fileName];
+      if (prev != null && now - prev < cooldownMs) return;
+      _lastSfxMs[fileName] = now;
+    }
+    final vol = (_currentVolume * volumeScale).clamp(0.0, 1.0);
+    if (vol <= 0) return;
+    final handler = sfxHandlerForTest;
+    if (handler != null) {
+      handler(fileName, vol);
+      return;
+    }
+    try {
+      FlameAudio.play(fileName, volume: vol);
+    } catch (_) {}
+  }
+
   static void playButton() {
     ensureAudioPlaying();
+    _playSfx('sfx_button.wav', volumeScale: 0.75, cooldownMs: 40);
     SettingsManager.triggerVibration(duration: 15);
   }
 
   static void playCoin() {
     ensureAudioPlaying();
+    _playSfx('sfx_coin.wav', volumeScale: 0.80, cooldownMs: 45);
     SettingsManager.triggerVibration(duration: 25);
   }
 
-  static void playJump() {
+  static void playJump({bool doubleJump = false}) {
     ensureAudioPlaying();
+    _playSfx(
+      doubleJump ? 'sfx_double_jump.wav' : 'sfx_jump.wav',
+      volumeScale: 0.85,
+      cooldownMs: 45,
+    );
     SettingsManager.triggerVibration(duration: 20);
+  }
+
+  static void playLand() {
+    _playSfx('sfx_land.wav', volumeScale: 0.72, cooldownMs: 70);
+  }
+
+  static void playSpinDash() {
+    ensureAudioPlaying();
+    _playSfx('sfx_spin_dash.wav', volumeScale: 0.90, cooldownMs: 120);
+    SettingsManager.triggerVibration(duration: 25);
+  }
+
+  static void playRollSlam() {
+    ensureAudioPlaying();
+    _playSfx('sfx_roll_slam.wav', volumeScale: 0.82, cooldownMs: 90);
+    SettingsManager.triggerVibration(duration: 20);
+  }
+
+  static void playPowerup() {
+    ensureAudioPlaying();
+    _playSfx('sfx_powerup.wav', volumeScale: 0.92, cooldownMs: 90);
+    SettingsManager.triggerVibration(duration: 35);
+  }
+
+  static void playRocketLaunch() {
+    ensureAudioPlaying();
+    _playSfx('sfx_rocket_launch.wav', volumeScale: 0.95, cooldownMs: 250);
+    SettingsManager.triggerVibration(duration: 45);
+  }
+
+  static void playSmash() {
+    _playSfx('sfx_smash.wav', volumeScale: 0.92, cooldownMs: 65);
+    SettingsManager.triggerVibration(duration: 30);
   }
 
   static void playHit() {
     ensureAudioPlaying();
+    _playSfx('sfx_hit.wav', volumeScale: 0.95, cooldownMs: 120);
     SettingsManager.triggerVibration(duration: 50);
+  }
+
+  static void playShieldBreak() {
+    _playSfx('sfx_shield_break.wav', volumeScale: 0.92, cooldownMs: 120);
+    SettingsManager.triggerVibration(duration: 40);
+  }
+
+  static void playNearMiss() {
+    _playSfx('sfx_near_miss.wav', volumeScale: 0.78, cooldownMs: 140);
+  }
+
+  static void playSplashBlast() {
+    _playSfx('sfx_splash_blast.wav', volumeScale: 0.80, cooldownMs: 220);
+  }
+
+  static void playFrogHop() {
+    _playSfx('sfx_frog_hop.wav', volumeScale: 0.70, cooldownMs: 160);
   }
 
   static void playUpgrade() {
     ensureAudioPlaying();
+    _playSfx('sfx_upgrade.wav', volumeScale: 0.90, cooldownMs: 80);
     SettingsManager.triggerVibration(duration: 40);
   }
 
   static void playBiomeSting() {
-    if (_currentVolume <= 0) return;
-    try {
-      FlameAudio.play('biome_sting.wav', volume: _currentVolume);
-    } catch (_) {}
+    _playSfx('biome_sting.wav', volumeScale: 1.0, cooldownMs: 250);
     SettingsManager.triggerVibration(duration: 40);
   }
 
   static void playMilestoneChime() {
-    if (_currentVolume <= 0) return;
-    try {
-      FlameAudio.play('milestone_chime.wav', volume: _currentVolume);
-    } catch (_) {}
+    _playSfx('milestone_chime.wav', volumeScale: 1.0, cooldownMs: 150);
     SettingsManager.triggerVibration(duration: 25);
+  }
+
+  static void playGameOver() {
+    _playSfx('sfx_game_over.wav', volumeScale: 0.92, cooldownMs: 400);
   }
 }
 

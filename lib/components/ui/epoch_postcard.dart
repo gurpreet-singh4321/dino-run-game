@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
+import '../../managers/audio_manager.dart';
 import 'illustrated_menu.dart';
 import 'menu_chrome.dart';
 
@@ -99,7 +100,10 @@ class EpochPostcard extends StatelessWidget {
                             tooltip: 'Previous epoch',
                             style: arrowStyle(selected > 0),
                             onPressed: selected > 0
-                                ? () => onSelect(selected - 1)
+                                ? () {
+                                    AudioManager.playButton();
+                                    onSelect(selected - 1);
+                                  }
                                 : null,
                             icon: const MenuChevron(left: true, size: 26),
                           ),
@@ -256,7 +260,10 @@ class EpochPostcard extends StatelessWidget {
                           tooltip: 'Next epoch',
                           style: arrowStyle(selected < names.length - 1),
                           onPressed: selected < names.length - 1
-                              ? () => onSelect(selected + 1)
+                              ? () {
+                                  AudioManager.playButton();
+                                  onSelect(selected + 1);
+                                }
                               : null,
                           icon: const MenuChevron(left: false, size: 26),
                         ),

@@ -726,7 +726,8 @@ class _GamePlayScreenState extends State<GamePlayScreen> {
             }
             _game.togglePause();
           },
-          child: GameWidget<DinoGame>(
+          child: RepaintBoundary(
+            child: GameWidget<DinoGame>(
             game: _game,
             loadingBuilder: (_) => widget.embeddedLoading
                 ? const SizedBox.shrink()
@@ -761,6 +762,7 @@ class _GamePlayScreenState extends State<GamePlayScreen> {
             },
             initialActiveOverlays: const ['MainMenuOverlay'],
             autofocus: true,
+          ),
           ),
         ),
       ),

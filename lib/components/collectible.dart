@@ -8,6 +8,7 @@ import 'package:flame/components.dart';
 import 'package:flame/collisions.dart';
 import '../game/dino_game.dart';
 import '../game/game_state.dart';
+import '../managers/audio_manager.dart';
 
 enum CollectibleType {
   coin,
@@ -184,12 +185,14 @@ class Collectible extends PositionComponent
         game.score += (25 * bonus * cosmicBonus).toInt();
         game.coinManager.collectCoins(bonus);
         game.hud.triggerCoinPulse();
+        AudioManager.playCoin();
         break;
       case CollectibleType.doubleCoin:
         final bonus = 2 + (multLvl > 0 ? 1 : 0);
         game.score += (50 * (bonus / 2) * cosmicBonus).toInt();
         game.coinManager.collectCoins(bonus);
         game.hud.triggerCoinPulse();
+        AudioManager.playCoin();
         break;
       case CollectibleType.shield:
         final dur = 8.0 + (shieldLvl * 2.0);
@@ -197,6 +200,7 @@ class Collectible extends PositionComponent
           0.0,
           30.0,
         );
+        AudioManager.playPowerup();
         break;
       case CollectibleType.magnet:
         final dur = 8.0 + (magnetLvl * 2.0);
@@ -204,8 +208,10 @@ class Collectible extends PositionComponent
           0.0,
           30.0,
         );
+        AudioManager.playPowerup();
         break;
       case CollectibleType.gravity:
+        AudioManager.playRocketLaunch();
         game.enterSpaceMode();
         break;
       case CollectibleType.giant:
@@ -214,13 +220,16 @@ class Collectible extends PositionComponent
           25.0,
         );
         game.player.activateGiant();
+        AudioManager.playPowerup();
         break;
       case CollectibleType.cart:
         game.player.collectCart();
+        AudioManager.playPowerup();
         break;
       case CollectibleType.dinoEgg:
         game.score += (100 * cosmicBonus).toInt();
         game.coinManager.addCoins(5);
+        AudioManager.playCoin();
         break;
     }
 

@@ -24,6 +24,10 @@ class Hud extends PositionComponent with HasGameReference<DinoGame> {
   String _cachedCoinsStr = '0';
 
   static final Paint _hudPaint = Paint();
+  static final Paint _heartOutlinePaint = Paint()
+    ..color = const Color(0xCC241016)
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 0.22;
   static final Paint _heartShadowPaint = Paint()..color = Colors.black54;
   static final Paint _journeyBgPaint = Paint()..color = const Color(0xDD25384A);
   static final Paint _journeyBarPaint = Paint()
@@ -107,6 +111,11 @@ class Hud extends PositionComponent with HasGameReference<DinoGame> {
     }
   }
 
+  final Paint _slowMoPaint = Paint();
+  final List<Shader?> _slowMoShaderBuckets = List<Shader?>.filled(11, null);
+  double _slowMoCachedW = -1;
+  double _slowMoCachedH = -1;
+
   @override
   Future<void> onLoad() async {
     _scorePaint = TextPaint(
@@ -117,8 +126,8 @@ class Hud extends PositionComponent with HasGameReference<DinoGame> {
         fontWeight: FontWeight.w900,
         letterSpacing: 1.5,
         shadows: [
-          Shadow(color: Colors.black87, offset: Offset(2, 2), blurRadius: 4),
-          Shadow(color: Color(0xFF4DEEEA), offset: Offset(0, 0), blurRadius: 6),
+          Shadow(color: Color(0xCC4DEEEA), offset: Offset(-0.8, -0.8), blurRadius: 0),
+          Shadow(color: Color(0xF0101720), offset: Offset(1.8, 2.2), blurRadius: 0),
         ],
       ),
     );
@@ -130,17 +139,9 @@ class Hud extends PositionComponent with HasGameReference<DinoGame> {
         fontWeight: FontWeight.w900,
         letterSpacing: 1.5,
         shadows: [
-          Shadow(color: Colors.black87, offset: Offset(2, 2), blurRadius: 4),
-          Shadow(
-            color: Color(0xFFFFB300),
-            offset: Offset(0, 0),
-            blurRadius: 10,
-          ),
-          Shadow(
-            color: Color(0xFFFFE082),
-            offset: Offset(0, 0),
-            blurRadius: 16,
-          ),
+          Shadow(color: Color(0xCCFFE082), offset: Offset(-1.0, -1.0), blurRadius: 0),
+          Shadow(color: Color(0xD8FF9800), offset: Offset(1.0, 1.0), blurRadius: 0),
+          Shadow(color: Color(0xF22E1804), offset: Offset(2.2, 2.5), blurRadius: 0),
         ],
       ),
     );
@@ -152,11 +153,7 @@ class Hud extends PositionComponent with HasGameReference<DinoGame> {
         fontWeight: FontWeight.bold,
         letterSpacing: 1.2,
         shadows: [
-          Shadow(
-            color: Colors.black87,
-            offset: Offset(1.5, 1.5),
-            blurRadius: 3,
-          ),
+          Shadow(color: Color(0xF02E1804), offset: Offset(1.5, 1.8), blurRadius: 0),
         ],
       ),
     );
@@ -168,23 +165,19 @@ class Hud extends PositionComponent with HasGameReference<DinoGame> {
         fontWeight: FontWeight.w900,
         letterSpacing: 1.2,
         shadows: [
-          Shadow(
-            color: Colors.black87,
-            offset: Offset(1.5, 1.5),
-            blurRadius: 3,
-          ),
+          Shadow(color: Color(0xF02E1804), offset: Offset(1.5, 1.8), blurRadius: 0),
         ],
       ),
     );
     _biomePaint = TextPaint(
       style: TextStyle(
         fontFamily: 'Roboto',
-        color: Colors.white.withValues(alpha: 0.9),
+        color: Colors.white.withValues(alpha: 0.96),
         fontSize: 13,
-        fontWeight: FontWeight.w700,
+        fontWeight: FontWeight.w800,
         letterSpacing: 1.5,
         shadows: const [
-          Shadow(color: Colors.black87, offset: Offset(1, 1), blurRadius: 3),
+          Shadow(color: Color(0xF0141B24), offset: Offset(1.2, 1.6), blurRadius: 0),
         ],
       ),
     );
@@ -199,17 +192,32 @@ class Hud extends PositionComponent with HasGameReference<DinoGame> {
 
     if (game.slowMoTimer > 0) {
       final intensity = (game.slowMoTimer / 0.20).clamp(0.0, 1.0);
-      final Rect rect = Rect.fromLTWH(0, 0, game.size.x, game.size.y);
-      final Paint vignettePaint = Paint()
-        ..shader = RadialGradient(
+      final w = game.size.x;
+      final h = game.size.y;
+      final Rect rect = Rect.fromLTWH(0, 0, w, h);
+      if (w != _slowMoCachedW || h != _slowMoCachedH) {
+        _slowMoCachedW = w;
+        _slowMoCachedH = h;
+        for (int i = 0; i < _slowMoShaderBuckets.length; i++) {
+          _slowMoShaderBuckets[i] = null;
+        }
+      }
+      final bucket = (intensity * 10).round().clamp(0, 10);
+      var shader = _slowMoShaderBuckets[bucket];
+      if (shader == null) {
+        final bIntensity = bucket / 10.0;
+        shader = RadialGradient(
           colors: [
             Colors.transparent,
-            Colors.white.withValues(alpha: intensity * 0.2),
-            Colors.white.withValues(alpha: intensity * 0.6),
+            Colors.white.withValues(alpha: bIntensity * 0.2),
+            Colors.white.withValues(alpha: bIntensity * 0.6),
           ],
           stops: const [0.5, 0.85, 1.0],
         ).createShader(rect);
-      canvas.drawRect(rect, vignettePaint);
+        _slowMoShaderBuckets[bucket] = shader;
+      }
+      _slowMoPaint.shader = shader;
+      canvas.drawRect(rect, _slowMoPaint);
     }
 
     final score = game.score.toInt();
@@ -391,6 +399,7 @@ class Hud extends PositionComponent with HasGameReference<DinoGame> {
     canvas.translate(center.dx, center.dy);
     canvas.scale(size, size);
     canvas.drawPath(_unitHeartPath, _hudPaint);
+    canvas.drawPath(_unitHeartPath, _heartOutlinePaint);
     canvas.restore();
   }
 

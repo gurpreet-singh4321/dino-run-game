@@ -9,9 +9,9 @@ class BiomeManager extends Component with HasGameReference<DinoGame> {
   double progress = 0.0;
   bool isTransitioning = false;
 
-  // Biome score threshold (4500 score points per biome = ~3 - 4 minutes of gameplay)
-  static const double biomeScoreInterval = 4500.0;
-  static const double transitionDurationSeconds = 3.5;
+  // Biome score threshold (~35-45 seconds per biome = active progression through all 6 worlds)
+  static const double biomeScoreInterval = 750.0;
+  static const double transitionDurationSeconds = 2.6;
 
   static String toRoman(int number) {
     const romanNumerals = [

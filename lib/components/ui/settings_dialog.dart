@@ -80,6 +80,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                           final change = SettingsManager.setSoundEnabled(enabled);
                           setState(() => volume = SettingsManager.volume);
                           _save(change);
+                          if (enabled) AudioManager.playButton();
                         },
                       ),
                       Container(
@@ -106,7 +107,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                                 },
                                 onChangeEnd: (value) {
                                   if (value > 0) {
-                                    AudioManager.ensureAudioPlaying();
+                                    AudioManager.playButton();
                                   }
                                 },
                               ),
@@ -142,6 +143,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     description: 'Gentle taps on supported devices',
                     value: vibration,
                     onChanged: (value) {
+                      AudioManager.playButton();
                       setState(() => vibration = value);
                       _save(SettingsManager.setVibrationEnabled(value));
                       if (value) SettingsManager.triggerVibration(duration: 35);
@@ -154,9 +156,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     key: const ValueKey('motion-setting'),
                     kind: _SettingIcon.motion,
                     title: 'Reduced motion',
-                    description: 'Calmer menus. Running and jumps stay the same.',
+                    description:
+                        'Pauses menu animations & idle Dino. Gameplay stays the same.',
                     value: reduceMotion,
                     onChanged: (value) {
+                      AudioManager.playButton();
                       setState(() => reduceMotion = value);
                       _save(SettingsManager.setReduceMotion(value));
                     },
@@ -210,7 +214,10 @@ class _SettingsDialogState extends State<SettingsDialog> {
               FilledButton(
                 key: const ValueKey('settings-done'),
                 style: adventureButtonStyle(const Color(0xFF136C51)),
-                onPressed: widget.onClose,
+                onPressed: () {
+                  AudioManager.playButton();
+                  widget.onClose();
+                },
                 child: const Text('Done'),
               ),
             ],

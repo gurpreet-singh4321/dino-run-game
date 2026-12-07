@@ -243,4 +243,38 @@ void main() {
       expect(motion.accessoryLag.abs(), lessThanOrEqualTo(.18));
     },
   );
+
+  test('Continuous idle breathing and gestures stay lively across cycles with planted legs', () {
+    final motion = DinoMotion();
+    var minBodyY = double.infinity;
+    var maxBodyY = double.negativeInfinity;
+    var minHeadY = double.infinity;
+    var maxHeadY = double.negativeInfinity;
+    var minHeadAngle = double.infinity;
+    var maxHeadAngle = double.negativeInfinity;
+    var minTailAngle = double.infinity;
+    var maxTailAngle = double.negativeInfinity;
+
+    // Sample a full 26s idle cycle (including bounce) to verify planted legs.
+    for (int i = 0; i < 3120; i++) {
+      motion.update(1 / 120, speed: 0, velocityY: 0, grounded: true, idle: true);
+      minBodyY = motion.bodyY < minBodyY ? motion.bodyY : minBodyY;
+      maxBodyY = motion.bodyY > maxBodyY ? motion.bodyY : maxBodyY;
+      minHeadY = motion.headY < minHeadY ? motion.headY : minHeadY;
+      maxHeadY = motion.headY > maxHeadY ? motion.headY : maxHeadY;
+      minHeadAngle = motion.headAngle < minHeadAngle ? motion.headAngle : minHeadAngle;
+      maxHeadAngle = motion.headAngle > maxHeadAngle ? motion.headAngle : maxHeadAngle;
+      minTailAngle = motion.tailAngle < minTailAngle ? motion.tailAngle : minTailAngle;
+      maxTailAngle = motion.tailAngle > maxTailAngle ? motion.tailAngle : maxTailAngle;
+      expect(motion.foot(false).dy, 113);
+      expect(motion.foot(true).dy, 113);
+      expect(motion.footAngle(false), 0);
+      expect(motion.footAngle(true), 0);
+    }
+
+    expect(maxBodyY - minBodyY, lessThanOrEqualTo(2.4));
+    expect(maxHeadY - minHeadY, greaterThan(1.5));
+    expect(maxHeadAngle - minHeadAngle, greaterThan(0.08));
+    expect(maxTailAngle - minTailAngle, greaterThan(0.22));
+  });
 }

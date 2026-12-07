@@ -93,7 +93,14 @@ class AdventurePanel extends StatelessWidget {
                             child: Tooltip(message: 'Close panel', child: FilledButton(
                               style: adventureButtonStyle(MenuPalette.red).copyWith(
                                 padding: const WidgetStatePropertyAll(EdgeInsets.fromLTRB(11, 3, 11, 8))),
-                              onPressed: onClose ?? () => Navigator.pop(context),
+                              onPressed: () {
+                                AudioManager.playButton();
+                                if (onClose != null) {
+                                  onClose!();
+                                } else {
+                                  Navigator.pop(context);
+                                }
+                              },
                               child: const Row(mainAxisSize: MainAxisSize.min, children: [
                                 MenuIllustration(MenuSymbol.close, size: 17), SizedBox(width: 4), Text('Close'),
                               ]))),
@@ -199,6 +206,7 @@ class _AdventureWardrobeState extends State<AdventureWardrobe> {
 
   Future<void> takeOff(CosmeticSlot itemSlot) async {
     if (busy) return;
+    AudioManager.playButton();
     setState(() => busy = true);
     try {
       await widget.game.coinManager.removeCosmetic(itemSlot);
@@ -257,7 +265,12 @@ class _AdventureWardrobeState extends State<AdventureWardrobe> {
                 color: Colors.transparent,
                 child: InkWell(
                   borderRadius: BorderRadius.circular(10),
-                  onTap: busy ? null : () => setState(() => tab = entry.$1),
+                  onTap: busy
+                      ? null
+                      : () {
+                          AudioManager.playButton();
+                          setState(() => tab = entry.$1);
+                        },
                   child: Center(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 6),

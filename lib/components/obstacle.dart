@@ -6,6 +6,7 @@ import 'package:flame/collisions.dart';
 import '../game/dino_game.dart';
 import '../game/game_state.dart';
 import '../game/hazard_contact.dart';
+import '../managers/audio_manager.dart';
 
 enum ObstacleType {
   cactusSmall,
@@ -19,6 +20,8 @@ enum ObstacleType {
   lavaPit,
 }
 
+enum FrogPhase { approach, firstJump, waitAmbush, ambushReturn, fallingOff }
+
 class Obstacle extends PositionComponent
     with CollisionCallbacks, HasGameReference<DinoGame>, HazardContact {
   @override
@@ -26,18 +29,64 @@ class Obstacle extends PositionComponent
   @override
   bool get impactReady => isEntranceComplete;
   ui.Picture? _themedArt;
+  String _themedArtEpoch = '';
+  ui.Picture? _lavaBaseArt;
+  Shader? _frogBodyShader;
+  String _frogShaderKey = '';
+  Shader? _lavaPoolShader;
+  String _lavaPoolShaderKey = '';
+  static final Paint _shadowPaint = Paint();
+  static final Paint _workFillPaint = Paint();
+  static final Paint _workStrokePaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeJoin = StrokeJoin.round;
+  static final Path _workPath = Path();
+  static final Path _workPath2 = Path();
   String _epoch = 'DESERT';
   final ObstacleType type;
   final double speed; // kept for reference but we use live speed
   bool passed = false;
   bool nearMissTriggered = false;
+  bool smashed = false;
+
+  // Frog enemy AI state (used for compact rock hazards in endless gameplay)
+  bool enableFrogAi = true;
+  FrogPhase _frogPhase = FrogPhase.approach;
+  double _frogVy = 0.0;
+  double _frogExtraVx = 0.0;
+  double _frogAmbushTime = 0.0;
+  double _frogRotation = 0.0;
+  bool _frogFacingRight = false;
+  bool _frogPassedPlayer = false;
+
+  bool get isFrog => type == ObstacleType.rock && size.y <= 78;
+  FrogPhase get frogPhase => _frogPhase;
+  bool get frogFacingRight => _frogFacingRight;
+
+  // Rolling & jumping fluffy furball AI state (used for ObstacleType.bush)
+  bool enableFurballAi = true;
+  double _furballRollAngle = 0.0;
+  double _furballVy = 0.0;
+  double _furballExtraVx = 0.0;
+  double _furballHopTimer = 0.16;
+  double _furballBounceSquash = 0.0;
+  double _lavaParticleTimer = 0.0;
+
+  bool get isFurball => type == ObstacleType.bush;
+  double get furballRollAngle => _furballRollAngle;
+  double get furballVy => _furballVy;
+
+  bool get isDestructibleBySpin =>
+      type == ObstacleType.cactusSmall ||
+      type == ObstacleType.cactusTall ||
+      type == ObstacleType.rock ||
+      type == ObstacleType.bush;
 
   double age = 0;
 
   // Per-instance randomization seed
   late final int _seed;
   late final double _wobblePhase;
-  late final double _wobbleSpeed;
 
   // Bird specifics
   int _birdFrame = 0;
@@ -75,7 +124,6 @@ class Obstacle extends PositionComponent
     final rng = math.Random();
     _seed = rng.nextInt(99999);
     _wobblePhase = rng.nextDouble() * math.pi * 2;
-    _wobbleSpeed = 1.5 + rng.nextDouble() * 2.0;
 
     switch (type) {
       case ObstacleType.cactusSmall:
@@ -102,8 +150,9 @@ class Obstacle extends PositionComponent
         }
         break;
       case ObstacleType.bush:
-        // Variable bush (45 - 75px high)
-        size = Vector2(70 + rng.nextDouble() * 25, 45 + rng.nextDouble() * 30);
+        // Compact circular rolling fluffy hairy furball (54 - 68px diameter)
+        final d = 54.0 + rng.nextDouble() * 14.0;
+        size = Vector2(d, d);
         break;
       case ObstacleType.bird:
         size = Vector2(64, 48);
@@ -202,11 +251,8 @@ class Obstacle extends PositionComponent
         _ => HazardMaterial.stone,
       },
     };
-    if ([
-      ObstacleType.rock,
-      ObstacleType.bush,
-      ObstacleType.pillar,
-    ].contains(type)) {
+    final isTallBoulder = type == ObstacleType.rock && size.y > 78;
+    if (type == ObstacleType.pillar || isTallBoulder) {
       final recorder = ui.PictureRecorder();
       _paintEpochObstacle(Canvas(recorder), biome);
       _themedArt = recorder.endRecording();
@@ -224,7 +270,9 @@ class Obstacle extends PositionComponent
       _hitboxesActivated = true;
       for (final child in children) {
         if (child is ShapeHitbox) {
-          child.collisionType = CollisionType.active;
+          // Only Player is active; obstacles stay passive so pairwise obstacle-vs-obstacle
+          // and obstacle-vs-coin broadphase checks are skipped completely.
+          child.collisionType = CollisionType.passive;
         }
       }
     }
@@ -237,6 +285,30 @@ class Obstacle extends PositionComponent
           : liveSpeed;
       position.x -= moveSpeed * dt;
       age += dt;
+
+      if (isFrog && enableFrogAi && game.state == GameState.playing) {
+        _updateFrogAi(dt, liveSpeed);
+      }
+
+      if (isFurball && enableFurballAi && game.state == GameState.playing) {
+        _updateFurballAi(dt, liveSpeed);
+      }
+
+      if (type == ObstacleType.lavaPit &&
+          game.state == GameState.playing &&
+          position.x > -size.x &&
+          position.x < game.size.x + 20) {
+        _lavaParticleTimer += dt;
+        if (_lavaParticleTimer >= 0.16) {
+          _lavaParticleTimer = 0.0;
+          game.particlePool.emitGapSplashBurst(
+            Vector2(position.x + size.x * 0.5, position.y + size.y - 10),
+            'VOLCANO',
+            spreadWidth: size.x * 0.45,
+            count: 3,
+          );
+        }
+      }
 
       // Sky Falling Pillar Physics (slamming down from sky!)
       if (isFallingFromSky && !hasLanded) {
@@ -301,11 +373,119 @@ class Obstacle extends PositionComponent
       }
     }
 
-    if (position.x + size.x < -20) {
+    final allowLeftWait = isFrog && enableFrogAi && _frogPassedPlayer &&
+        _frogPhase != FrogPhase.fallingOff;
+    if (position.y > game.size.y + 85 ||
+        (!allowLeftWait && position.x + size.x < -20) ||
+        position.x + size.x < -125) {
       removeFromParent();
     }
 
     _checkNearMiss();
+  }
+
+  void _updateFrogAi(double dt, double liveSpeed) {
+    final floorTop = game.ground.groundY - size.y;
+    final player = game.player;
+
+    // Detect when player leaps above/past this frog
+    if (player.position.x + player.size.x * 0.25 >
+        position.x + size.x * 0.45) {
+      _frogPassedPlayer = true;
+    }
+
+    switch (_frogPhase) {
+      case FrogPhase.approach:
+        position.y = floorTop;
+        final distToPlayer = position.x - player.position.x;
+        if (isEntranceComplete && distToPlayer <= 210 && distToPlayer > 15) {
+          _frogPhase = FrogPhase.firstJump;
+          _frogVy = -380.0;
+          _frogExtraVx = -95.0;
+          AudioManager.playFrogHop();
+          game.particlePool.emitJumpDust(
+            Vector2(position.x + size.x * 0.5, game.ground.groundY),
+          );
+        }
+        break;
+
+      case FrogPhase.firstJump:
+      case FrogPhase.waitAmbush:
+        _frogVy += 1250.0 * dt;
+        position.x += _frogExtraVx * dt;
+        position.y += _frogVy * dt;
+        if (position.y >= floorTop) {
+          position.y = floorTop;
+          _frogVy = 0.0;
+          _frogExtraVx = 0.0;
+          _frogPhase = FrogPhase.waitAmbush;
+        }
+        if (_frogPassedPlayer &&
+            position.y >= floorTop - 2.0 &&
+            position.x > -105) {
+          _frogPhase = FrogPhase.ambushReturn;
+          _frogFacingRight = true;
+          _frogAmbushTime = 0.0;
+          _frogVy = -470.0;
+          _frogExtraVx = liveSpeed + 260.0;
+          AudioManager.playFrogHop();
+          game.particlePool.emitJumpDust(
+            Vector2(position.x + size.x * 0.5, game.ground.groundY),
+          );
+        }
+        break;
+
+      case FrogPhase.ambushReturn:
+        _frogAmbushTime += dt;
+        _frogVy += 1250.0 * dt;
+        position.x += _frogExtraVx * dt;
+        position.y += _frogVy * dt;
+        if (_frogAmbushTime > 0.46 ||
+            (_frogVy > 85 && position.x > player.position.x + 20)) {
+          _frogPhase = FrogPhase.fallingOff;
+        }
+        break;
+
+      case FrogPhase.fallingOff:
+        _frogVy += 1350.0 * dt;
+        position.x += _frogExtraVx * 0.55 * dt;
+        position.y += _frogVy * dt;
+        _frogRotation += 6.2 * dt;
+        break;
+    }
+  }
+
+  void _updateFurballAi(double dt, double liveSpeed) {
+    final floorTop = game.ground.groundY - size.y;
+    // Continuous counter-clockwise forward roll toward the player
+    _furballRollAngle -= (5.6 + liveSpeed * 0.012) * dt;
+    _furballExtraVx = -38.0;
+    position.x += _furballExtraVx * dt;
+    _furballBounceSquash = math.max(0.0, _furballBounceSquash - dt * 5.2);
+
+    if (position.y >= floorTop - 0.5 && _furballVy >= 0) {
+      position.y = floorTop;
+      _furballVy = 0.0;
+      _furballHopTimer -= dt;
+      if (_furballHopTimer <= 0 && isEntranceComplete) {
+        _furballVy = -275.0 - (_seed % 3) * 24.0;
+        _furballHopTimer = 0.34 + (_seed % 4) * 0.08;
+        game.particlePool.emitJumpDust(
+          Vector2(position.x + size.x * 0.5, game.ground.groundY),
+        );
+      }
+    } else {
+      _furballVy += 1080.0 * dt;
+      position.y += _furballVy * dt;
+      if (position.y >= floorTop) {
+        position.y = floorTop;
+        _furballVy = 0.0;
+        _furballBounceSquash = 1.0;
+        game.particlePool.emitJumpDust(
+          Vector2(position.x + size.x * 0.5, game.ground.groundY),
+        );
+      }
+    }
   }
 
   void _checkNearMiss() {
@@ -328,6 +508,7 @@ class Obstacle extends PositionComponent
         game.comboDisplay.show(game.combo);
 
         game.triggerNearMissSlowMo();
+        AudioManager.playNearMiss();
         game.particlePool.emitSpeedLines();
 
         if (game.biomeManager.effectiveBiome.name == 'DESERT') {
@@ -345,7 +526,16 @@ class Obstacle extends PositionComponent
       _renderEpochPassage(canvas);
       return;
     }
-    if (_themedArt != null) {
+    if (type == ObstacleType.cactusSmall || type == ObstacleType.cactusTall) {
+      _renderCactus(
+        canvas,
+        size.x.toDouble(),
+        size.y.toDouble(),
+        type == ObstacleType.cactusTall,
+      );
+      return;
+    }
+    if (_themedArt != null && type != ObstacleType.bush) {
       if (isFallingFromSky && !hasLanded) {
         final landing = targetGroundY - position.y + size.y;
         canvas.drawOval(
@@ -373,10 +563,10 @@ class Obstacle extends PositionComponent
         _renderCactus(canvas, size.x.toDouble(), size.y.toDouble(), true);
         break;
       case ObstacleType.rock:
-        _renderRock(canvas);
+        _renderFrogCreature(canvas);
         break;
       case ObstacleType.bush:
-        _renderBush(canvas);
+        _renderHornedBeast(canvas);
         break;
       case ObstacleType.bird:
         _renderBird(canvas);
@@ -400,6 +590,8 @@ class Obstacle extends PositionComponent
   void onRemove() {
     _themedArt?.dispose();
     _themedArt = null;
+    _lavaBaseArt?.dispose();
+    _lavaBaseArt = null;
     super.onRemove();
   }
 
@@ -872,21 +1064,19 @@ class Obstacle extends PositionComponent
   ]) {
     final alpha = (0.25 * shadowAlphaMultiplier).clamp(0.0, 0.35);
     if (alpha <= 0.01) return;
-    // +4px horizontal offset to match top-left rim lighting casting shadow to bottom-right
-    final shadowRect = Rect.fromCenter(
-      center: Offset(w * 0.5 + 4.0, h - 2.0),
-      width: w * 0.9,
-      height: 7.0,
+    final cx = w * 0.5 + 4.0;
+    final cy = h - 2.0;
+    // Zero-shader concentric soft ovals eliminate per-frame RadialGradient allocs.
+    _shadowPaint.color = Color.fromRGBO(0, 0, 0, alpha * 0.45);
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(cx, cy), width: w * 0.90, height: 7.0),
+      _shadowPaint,
     );
-    final shadowShader = RadialGradient(
-      colors: [
-        Color(0xFF000000).withValues(alpha: alpha),
-        Color(0xFF000000).withValues(alpha: alpha * 0.5),
-        Colors.transparent,
-      ],
-      stops: const [0.0, 0.65, 1.0],
-    ).createShader(shadowRect);
-    canvas.drawOval(shadowRect, Paint()..shader = shadowShader);
+    _shadowPaint.color = Color.fromRGBO(0, 0, 0, alpha * 0.58);
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(cx, cy), width: w * 0.58, height: 4.2),
+      _shadowPaint,
+    );
   }
 
   void _renderGroundObstacle(
@@ -918,44 +1108,115 @@ class Obstacle extends PositionComponent
     double h,
     double easeProgress,
   ) {
-    try {
-      final groundYLocal = game.ground.groundY - position.y;
-      if (groundYLocal > h) {
-        final altitude = (groundYLocal - h).clamp(20.0, 300.0);
-        final shadowScale = (1.0 + altitude * 0.002).clamp(1.0, 1.6);
-        final shadowAlpha = (0.22 * (1.0 - (altitude / 450.0)) * easeProgress)
-            .clamp(0.05, 0.22);
-        final shadowRect = Rect.fromCenter(
-          center: Offset(w * 0.5 + 4.0, groundYLocal - 2.0),
-          width: w * 0.85 * shadowScale,
-          height: 6.0 * shadowScale,
-        );
-        final shadowShader = RadialGradient(
-          colors: [
-            Color(0xFF000000).withValues(alpha: shadowAlpha),
-            Color(0xFF000000).withValues(alpha: shadowAlpha * 0.4),
-            Colors.transparent,
-          ],
-          stops: const [0.0, 0.6, 1.0],
-        ).createShader(shadowRect);
-        canvas.drawOval(shadowRect, Paint()..shader = shadowShader);
-      }
-    } catch (_) {
-      // Fallback
+    final groundYLocal = game.ground.groundY - position.y;
+    if (groundYLocal > h) {
+      final altitude = (groundYLocal - h).clamp(20.0, 300.0);
+      final shadowScale = (1.0 + altitude * 0.002).clamp(1.0, 1.6);
+      final shadowAlpha = (0.22 * (1.0 - (altitude / 450.0)) * easeProgress)
+          .clamp(0.05, 0.22);
+      final cx = w * 0.5 + 4.0;
+      final cy = groundYLocal - 2.0;
+      final sw = w * 0.85 * shadowScale;
+      final sh = 6.0 * shadowScale;
+      _shadowPaint.color = Color.fromRGBO(0, 0, 0, shadowAlpha * 0.45);
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset(cx, cy), width: sw, height: sh),
+        _shadowPaint,
+      );
+      _shadowPaint.color = Color.fromRGBO(0, 0, 0, shadowAlpha * 0.60);
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset(cx, cy),
+          width: sw * 0.62,
+          height: sh * 0.62,
+        ),
+        _shadowPaint,
+      );
     }
   }
 
   void _renderCactus(Canvas canvas, double w, double h, bool tall) {
-    if (age >= 2.0) {
+    if (age >= 2.0 && _themedArt == null) {
       final recorder = ui.PictureRecorder();
       _paintCactusBody(Canvas(recorder), w, h, tall, 1.0);
       _themedArt = recorder.endRecording();
-      _renderGroundObstacle(canvas, (_) => canvas.drawPicture(_themedArt!));
-      return;
     }
     _renderGroundObstacle(canvas, (shadowMult) {
-      _paintCactusBody(canvas, w, h, tall, shadowMult);
+      if (_themedArt != null && type != ObstacleType.bush) {
+        canvas.drawPicture(_themedArt!);
+      } else {
+        _paintCactusBody(canvas, w, h, tall, shadowMult);
+      }
+      _renderCactusFace(canvas, w, h);
     });
+  }
+
+  /// Dynamic evil-but-cute cactus expression with large live eyes tracking Dino's jump arc.
+  void _renderCactusFace(Canvas canvas, double w, double h) {
+    final trunkWidth = w * 0.44;
+    final eyeY = math.min(h * 0.34, 24.0);
+    final eyeDx = math.max(4.6, trunkWidth * 0.22);
+
+    // Track Dino's live center so pupils swivel up when Dino jumps overhead.
+    final playerCenter = game.player.position + game.player.size * 0.5;
+    final dxWorld = playerCenter.x - (position.x + w * 0.5);
+    final dyWorld = playerCenter.y - (position.y + eyeY);
+    final dist = math.sqrt(dxWorld * dxWorld + dyWorld * dyWorld);
+    final lookX = (dist > 1.0 ? dxWorld / dist : -1.0) * 2.1;
+    final lookY = (dist > 1.0 ? dyWorld / dist : 0.0) * 2.8;
+
+    for (final side in [-1.0, 1.0]) {
+      final ex = w * 0.5 + side * eyeDx;
+      final eyeRect = Rect.fromCenter(
+        center: Offset(ex, eyeY),
+        width: 8.6,
+        height: 10.4,
+      );
+      _workFillPaint.color = const Color(0xFFFFFFFF);
+      canvas.drawOval(eyeRect, _workFillPaint);
+      _workStrokePaint
+        ..color = const Color(0xFF0A2B0E)
+        ..strokeWidth = 1.4
+        ..strokeCap = StrokeCap.round;
+      canvas.drawOval(eyeRect, _workStrokePaint);
+
+      // Glossy pupil tracking Dino + bright catchlight sparkle
+      final pupilPos = Offset(ex + lookX, eyeY + lookY);
+      _workFillPaint.color = const Color(0xFF141E24);
+      canvas.drawCircle(pupilPos, 2.75, _workFillPaint);
+      _workFillPaint.color = const Color(0xFFFFFFFF);
+      canvas.drawCircle(pupilPos.translate(-0.9, -1.0), 1.05, _workFillPaint);
+
+      // Slanted cute-evil furrowed V-eyebrow
+      _workStrokePaint
+        ..color = const Color(0xFF0A2B0E)
+        ..strokeWidth = 2.1;
+      canvas.drawLine(
+        Offset(ex + side * 4.8, eyeY - 6.6),
+        Offset(ex - side * 4.2, eyeY - 3.6),
+        _workStrokePaint,
+      );
+    }
+
+    // Cheeky evil-cute smirk with one little tooth peeking out
+    final mouthY = eyeY + 8.6;
+    _workStrokePaint
+      ..color = const Color(0xFF0A2B0E)
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round;
+    _workPath
+      ..reset()
+      ..moveTo(w * 0.5 - 5.2, mouthY - 0.8)
+      ..quadraticBezierTo(w * 0.5, mouthY + 3.2, w * 0.5 + 5.2, mouthY - 1.2);
+    canvas.drawPath(_workPath, _workStrokePaint);
+    _workFillPaint.color = const Color(0xFFFFFBF0);
+    _workPath2
+      ..reset()
+      ..moveTo(w * 0.5 + 1.8, mouthY + 0.3)
+      ..lineTo(w * 0.5 + 3.0, mouthY + 3.0)
+      ..lineTo(w * 0.5 + 4.3, mouthY - 0.2)
+      ..close();
+    canvas.drawPath(_workPath2, _workFillPaint);
   }
 
   void _paintCactusBody(
@@ -1081,234 +1342,451 @@ class Obstacle extends PositionComponent
       );
     }
 
+    // Crisp toy-box comic outline + sunlit cylindrical highlight
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(trunkRect, Radius.circular(trunkWidth * 0.48)),
+      Paint()
+        ..color = const Color(0xFF0E3313)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.0,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          trunkRect.left + 3.0,
+          h * 0.08,
+          math.max(3.0, trunkWidth * 0.22),
+          h * 0.80,
+        ),
+        const Radius.circular(3.0),
+      ),
+      Paint()..color = const Color(0x55E9FFD6),
+    );
+
     drawBloom(Offset(w / 2, 1.5), 5.6);
   }
 
-  void _renderRock(Canvas canvas) {
+  /// Multi-species leaping Ambusher Frog (4 distinct species palettes + tucked/mid-air pose).
+  void _renderFrogCreature(Canvas canvas) {
     _renderGroundObstacle(canvas, (shadowMult) {
-      final rng = math.Random(_seed);
+      final w = size.x;
+      final h = size.y;
+      final floorLocal = game.ground.groundY - position.y;
+      if (_frogPhase != FrogPhase.fallingOff && floorLocal >= h - 4) {
+        final dist = (floorLocal - h).clamp(0.0, 220.0);
+        final shadowScale = (1.0 - dist / 260.0).clamp(0.35, 1.0);
+        canvas.drawOval(
+          Rect.fromCenter(
+            center: Offset(w * 0.5, floorLocal - 2.0),
+            width: w * 0.84 * shadowScale,
+            height: 7.0 * shadowScale,
+          ),
+          Paint()..color = Color.fromRGBO(6, 9, 14, 0.34 * shadowScale),
+        );
+      }
 
-      // 1. Soft Ground Contact AO Shadow (+4px offset, radial gradient, Condition 3)
-      _renderGroundShadow(canvas, size.x, size.y, shadowMult);
+      final species = _seed % 4;
+      final (topC, midC, botC, spotC, bellyC, eyeRingC, rimC) = switch (species) {
+        // 0: Electric Poison Dart Frog (Cobalt Sapphire & Gold Spots)
+        0 => (
+          const Color(0xFF42A5FF),
+          const Color(0xFF1760D8),
+          const Color(0xFF0A2E7A),
+          const Color(0xFFFFE14D),
+          const Color(0xFFB3F4FF),
+          const Color(0xFFFF6E40),
+          const Color(0xFF071E4D),
+        ),
+        // 1: Vibrant Emerald Leaf Tree-Frog (Bright Lime & Tangerine Toes)
+        1 => (
+          const Color(0xFF8CFF52),
+          const Color(0xFF2DC036),
+          const Color(0xFF116B23),
+          const Color(0xFFE6FF8C),
+          const Color(0xFFFFF5CE),
+          const Color(0xFFFF9E22),
+          const Color(0xFF0C4217),
+        ),
+        // 2: Golden Sand / Desert Horned Toad (Warm Amber & Terracotta Warts)
+        2 => (
+          const Color(0xFFFFCF66),
+          const Color(0xFFE07D28),
+          const Color(0xFF8C3914),
+          const Color(0xFF7D2E0F),
+          const Color(0xFFFFF1C9),
+          const Color(0xFFFFEB80),
+          const Color(0xFF451908),
+        ),
+        // 3: Crimson Magma / Arctic Frost Species depending on biome
+        _ => _epoch == 'ICE' || _epoch == 'COSMOS'
+            ? (
+                const Color(0xFFAEFAFF),
+                const Color(0xFF28B5D9),
+                const Color(0xFF105A7A),
+                const Color(0xFFFFFFFF),
+                const Color(0xFFE5FEFF),
+                const Color(0xFFFFD866),
+                const Color(0xFF0A3247),
+              )
+            : (
+                const Color(0xFFFF7A59),
+                const Color(0xFFD92E2E),
+                const Color(0xFF701018),
+                const Color(0xFF2A1418),
+                const Color(0xFFFFD27D),
+                const Color(0xFFFFDF4D),
+                const Color(0xFF3B080C),
+              ),
+      };
 
-      // Dynamic wobble
-      final wobble = math.sin(age * _wobbleSpeed + _wobblePhase) * 1.5;
+      final isAir = _frogVy.abs() > 15.0 ||
+          _frogPhase == FrogPhase.firstJump ||
+          _frogPhase == FrogPhase.ambushReturn ||
+          _frogPhase == FrogPhase.fallingOff;
+      final throatPulse = isAir
+          ? 0.0
+          : (0.5 + 0.5 * math.sin(age * 9.0 + _wobblePhase)) * 3.5;
 
       canvas.save();
-      canvas.translate(size.x / 2, size.y);
-      canvas.rotate(wobble * math.pi / 180);
-      canvas.translate(-size.x / 2, -size.y);
+      canvas.translate(w * 0.5, h * 0.55);
+      if (_frogFacingRight) canvas.scale(-1.0, 1.0);
+      if (_frogRotation != 0) canvas.rotate(_frogRotation);
+      canvas.translate(-w * 0.5, -h * 0.55);
 
-      // Chunky irregular rock vertices
-      final pts = <Offset>[];
-      final vertexCount = 8 + rng.nextInt(3);
-      for (int i = 0; i < vertexCount; i++) {
-        final angle = (i / vertexCount) * math.pi * 2 - math.pi / 2;
-        final radiusX = size.x * 0.45 * (0.75 + rng.nextDouble() * 0.25);
-        final radiusY = size.y * 0.45 * (0.75 + rng.nextDouble() * 0.25);
-        pts.add(
-          Offset(
-            size.x / 2 + math.cos(angle) * radiusX,
-            size.y / 2 + math.sin(angle) * radiusY,
-          ),
-        );
-      }
-
-      // Normalize vertices so rock sits flush on ground [0, size.x] & [0, size.y]
-      final maxY = pts.fold(0.0, (maxVal, p) => math.max(maxVal, p.dy));
-      final minY = pts.fold(size.y, (minVal, p) => math.min(minVal, p.dy));
-      final heightRange = (maxY - minY) > 0 ? (maxY - minY) : 1.0;
-
-      final maxX = pts.fold(0.0, (maxVal, p) => math.max(maxVal, p.dx));
-      final minX = pts.fold(size.x, (minVal, p) => math.min(minVal, p.dx));
-      final widthRange = (maxX - minX) > 0 ? (maxX - minX) : 1.0;
-
-      final adjustedPts = pts.map((p) {
-        final normX = (p.dx - minX) / widthRange;
-        final normY = (p.dy - minY) / heightRange;
-        return Offset(normX * size.x, normY * size.y);
-      }).toList();
-
-      final path = Path();
-      path.moveTo(adjustedPts[0].dx, adjustedPts[0].dy);
-      for (int i = 1; i < adjustedPts.length; i++) {
-        path.lineTo(adjustedPts[i].dx, adjustedPts[i].dy);
-      }
-      path.close();
-
-      // 2. Base Rock Body Gradient (3D Shading)
-      final rockGradient = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: const [
-          Color(0xFF8D6E63), // Lit top-left facet
-          Color(0xFF5D4037), // Mid rock body
-          Color(0xFF3E2723), // Shadowed bottom-right
-        ],
-        stops: const [0.0, 0.5, 1.0],
-      );
-      canvas.drawPath(
-        path,
-        Paint()
-          ..shader = rockGradient.createShader(
-            Rect.fromLTWH(0, 0, size.x, size.y),
-          ),
-      );
-
-      // 3. 3D Facet Shading Lines (Chiseled Rock Planes)
-      final centerPt = Offset(size.x * 0.45, size.y * 0.45);
-      final shadowFacetPaint = Paint()
-        ..color = const Color(0xFF261815).withValues(alpha: 0.45)
-        ..style = PaintingStyle.fill;
-
-      // Draw shaded facet triangles
-      for (int i = 0; i < adjustedPts.length; i++) {
-        final p1 = adjustedPts[i];
-        final p2 = adjustedPts[(i + 1) % adjustedPts.length];
-        if (p1.dx > size.x * 0.4 || p1.dy > size.y * 0.5) {
-          final facetPath = Path()
-            ..moveTo(centerPt.dx, centerPt.dy)
-            ..lineTo(p1.dx, p1.dy)
-            ..lineTo(p2.dx, p2.dy)
-            ..close();
-          canvas.drawPath(facetPath, shadowFacetPaint);
+      if (isAir) {
+        // Bent muscular amphibian thigh + kicking webbed foot trailing behind
+        _workPath
+          ..reset()
+          ..moveTo(w * 0.58, h * 0.62)
+          ..quadraticBezierTo(w * 0.84, h * 0.48, w * 0.90, h * 0.64)
+          ..quadraticBezierTo(w * 0.96, h * 0.78, w * 1.04, h * 0.94)
+          ..lineTo(w * 0.94, h * 1.00)
+          ..quadraticBezierTo(w * 0.80, h * 0.84, w * 0.74, h * 0.72)
+          ..quadraticBezierTo(w * 0.64, h * 0.78, w * 0.54, h * 0.74)
+          ..close();
+        canvas.drawPath(_workPath, _workFillPaint..color = botC);
+        _workStrokePaint
+          ..color = rimC
+          ..strokeWidth = 1.6
+          ..strokeCap = StrokeCap.butt;
+        canvas.drawPath(_workPath, _workStrokePaint);
+        // Splayed webbed toes
+        final toeC = species == 1 ? const Color(0xFFFF8822) : spotC;
+        _workFillPaint.color = toeC;
+        for (final dy in [-4.0, 0.0, 4.0]) {
+          canvas.drawCircle(Offset(w * 1.03, h * 0.95 + dy), 2.8, _workFillPaint);
         }
-      }
-
-      // 4. Branching Fissures & Deep Cracks with Specular Edges
-      final crackDarkPaint = Paint()
-        ..color = const Color(0xFF1B0000)
-        ..strokeWidth = 2.2
-        ..style = PaintingStyle.stroke;
-      final crackLitPaint = Paint()
-        ..color = const Color(0xFFD7CCC8).withValues(alpha: 0.7)
-        ..strokeWidth = 1.2
-        ..style = PaintingStyle.stroke;
-
-      for (int i = 0; i < 3; i++) {
-        final cx = size.x * (0.25 + (i * 0.25));
-        final cy = size.y * (0.25 + rng.nextDouble() * 0.5);
-        final cx2 = cx + (rng.nextDouble() - 0.5) * size.x * 0.35;
-        final cy2 = cy + rng.nextDouble() * size.y * 0.35;
-
-        canvas.drawLine(
-          Offset(cx + 1, cy + 1),
-          Offset(cx2 + 1, cy2 + 1),
-          crackLitPaint,
+      } else {
+        // Folded tucked thigh ready to spring
+        final thigh = Rect.fromCenter(
+          center: Offset(w * 0.68, h * 0.68),
+          width: w * 0.34,
+          height: h * 0.34,
         );
-        canvas.drawLine(Offset(cx, cy), Offset(cx2, cy2), crackDarkPaint);
-      }
-
-      // 5. Mineral Ore Gold & Quartz Micro-speckles
-      final orePaint = Paint()..color = const Color(0xFFFFD54F);
-      for (int k = 0; k < 4; k++) {
-        final ox = size.x * (0.2 + rng.nextDouble() * 0.6);
-        final oy = size.y * (0.2 + rng.nextDouble() * 0.6);
-        canvas.drawCircle(
-          Offset(ox, oy),
-          1.2 + rng.nextDouble() * 1.0,
-          orePaint,
+        canvas.drawOval(thigh, _workFillPaint..color = botC);
+        _workStrokePaint
+          ..color = rimC
+          ..strokeWidth = 1.6;
+        canvas.drawOval(thigh, _workStrokePaint);
+        _workFillPaint.color = species == 1 ? const Color(0xFFFF8822) : spotC;
+        canvas.drawOval(
+          Rect.fromLTWH(w * 0.62, h - 7, 16, 7),
+          _workFillPaint,
         );
       }
 
-      // 6. Sunlight Specular Edge Outline (Top-Left Edge Highlight)
-      final highlightStroke = Paint()
-        ..color = const Color(0xFFE0D7D3).withValues(alpha: 0.8)
-        ..strokeWidth = 2.0
-        ..style = PaintingStyle.stroke;
+      // 2. Main Chubby Frog Torso & Puffed Throat Sac
+      _workPath2
+        ..reset()
+        ..moveTo(w * 0.14, h * 0.74)
+        ..quadraticBezierTo(w * 0.08, h * 0.42, w * 0.36, h * 0.30)
+        ..quadraticBezierTo(w * 0.74, h * 0.24, w * 0.88, h * 0.56)
+        ..quadraticBezierTo(w * 0.90, h * 0.88, w * 0.50, h * 0.88)
+        ..quadraticBezierTo(w * 0.20, h * 0.88 + throatPulse, w * 0.14, h * 0.74)
+        ..close();
 
-      final hlPath = Path();
-      hlPath.moveTo(adjustedPts[0].dx, adjustedPts[0].dy);
-      for (int i = 1; i < adjustedPts.length / 2; i++) {
-        hlPath.lineTo(adjustedPts[i].dx, adjustedPts[i].dy);
+      final shaderKey = '$species|$_epoch|${w.toInt()}|${h.toInt()}';
+      if (_frogShaderKey != shaderKey) {
+        _frogShaderKey = shaderKey;
+        _frogBodyShader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [topC, midC, botC],
+          stops: const [0.0, 0.55, 1.0],
+        ).createShader(Rect.fromLTWH(0, 0, w, h));
       }
-      canvas.drawPath(hlPath, highlightStroke);
+      _workFillPaint.shader = _frogBodyShader;
+      canvas.drawPath(_workPath2, _workFillPaint);
+      _workFillPaint.shader = null;
+
+      // Species spots/warts & glossy amphibian skin sheen clipped to body
+      canvas.save();
+      canvas.clipPath(_workPath2);
+      _workFillPaint.color = bellyC.withValues(alpha: 0.90);
+      canvas.drawOval(
+        Rect.fromLTWH(w * 0.12, h * 0.64, w * 0.58, h * 0.32 + throatPulse),
+        _workFillPaint,
+      );
+      _workFillPaint.color = spotC.withValues(alpha: 0.88);
+      canvas.drawCircle(Offset(w * 0.58, h * 0.42), w * 0.09, _workFillPaint);
+      _workFillPaint.color = spotC.withValues(alpha: 0.82);
+      canvas.drawCircle(Offset(w * 0.74, h * 0.54), w * 0.07, _workFillPaint);
+      _workFillPaint.color = spotC.withValues(alpha: 0.75);
+      canvas.drawCircle(Offset(w * 0.46, h * 0.54), w * 0.055, _workFillPaint);
+      _workFillPaint.color = const Color(0x66FFFFFF);
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset(w * 0.48, h * 0.36),
+          width: w * 0.28,
+          height: h * 0.10,
+        ),
+        _workFillPaint,
+      );
+      canvas.restore();
+
+      _workStrokePaint
+        ..color = rimC
+        ..strokeWidth = 2.0;
+      canvas.drawPath(_workPath2, _workStrokePaint);
+
+      // 3. Cute front webbed arms touching ground
+      _workFillPaint.color = species == 1 ? const Color(0xFFFF8822) : spotC;
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset(w * 0.24, isAir ? h * 0.78 : h - 5.5),
+          width: 11,
+          height: 7,
+        ),
+        _workFillPaint,
+      );
+
+      // 4. Prominent Top-Mounted Bulging Frog Eyes + Wide Cheeky Grin
+      _workStrokePaint
+        ..color = rimC
+        ..strokeWidth = 1.6;
+      for (final ex in [w * 0.25, w * 0.44]) {
+        final ey = h * 0.26;
+        _workFillPaint.color = topC;
+        canvas.drawCircle(Offset(ex, ey), 8.5, _workFillPaint);
+        canvas.drawCircle(Offset(ex, ey), 8.5, _workStrokePaint);
+        _workFillPaint.color = eyeRingC;
+        canvas.drawCircle(Offset(ex, ey), 6.2, _workFillPaint);
+        _workFillPaint.color = Colors.white;
+        canvas.drawCircle(Offset(ex, ey), 4.6, _workFillPaint);
+        _workFillPaint.color = const Color(0xFF14181F);
+        canvas.drawOval(
+          Rect.fromCenter(center: Offset(ex - 0.8, ey), width: 4.5, height: 3.0),
+          _workFillPaint,
+        );
+        _workFillPaint.color = Colors.white;
+        canvas.drawCircle(Offset(ex - 1.6, ey - 1.6), 1.4, _workFillPaint);
+      }
+
+      _workPath
+        ..reset()
+        ..moveTo(w * 0.14, h * 0.58)
+        ..quadraticBezierTo(w * 0.26, h * 0.65, w * 0.38, h * 0.58);
+      _workStrokePaint
+        ..color = rimC
+        ..strokeWidth = 1.8
+        ..strokeCap = StrokeCap.round;
+      canvas.drawPath(_workPath, _workStrokePaint);
 
       canvas.restore();
     });
   }
 
-  void _renderBush(Canvas canvas) {
+  /// Cute Rolling & Bouncing Fluffy Hairy Ball (Picture-baked furball tumbling toward player).
+  void _renderHornedBeast(Canvas canvas) {
     _renderGroundObstacle(canvas, (shadowMult) {
-      final rng = math.Random(_seed);
-
-      // Soft ground contact shadow (+4px offset, radial gradient, Condition 3)
-      _renderGroundShadow(canvas, size.x, size.y, shadowMult);
-
-      final sway = math.sin(age * 2.5 + _wobblePhase) * 2.0;
-
-      canvas.save();
-      canvas.translate(size.x / 2, size.y);
-      canvas.rotate(sway * math.pi / 180);
-      canvas.translate(-size.x / 2, -size.y);
-
-      // Low-lying dark base shadow foliage
-      final basePaint = Paint()..color = const Color(0xFF1B5E20);
-      canvas.drawCircle(
-        Offset(size.x * 0.22, size.y * 0.65),
-        size.x * 0.28,
-        basePaint,
-      );
-      canvas.drawCircle(
-        Offset(size.x * 0.78, size.y * 0.65),
-        size.x * 0.28,
-        basePaint,
-      );
-      canvas.drawCircle(
-        Offset(size.x * 0.5, size.y * 0.45),
-        size.x * 0.36,
-        basePaint,
-      );
-
-      // Fluffy round main green bush foliage
-      final mainPaint = Paint()..color = const Color(0xFF2E7D32);
-      canvas.drawCircle(
-        Offset(size.x * 0.25, size.y * 0.6),
-        size.x * 0.25,
-        mainPaint,
-      );
-      canvas.drawCircle(
-        Offset(size.x * 0.75, size.y * 0.6),
-        size.x * 0.25,
-        mainPaint,
-      );
-      canvas.drawCircle(
-        Offset(size.x * 0.5, size.y * 0.4),
-        size.x * 0.33,
-        mainPaint,
-      );
-
-      // Top bright leaf highlights
-      final highlightPaint = Paint()..color = const Color(0xFF66BB6A);
-      canvas.drawCircle(
-        Offset(size.x * 0.35, size.y * 0.38),
-        size.x * 0.18,
-        highlightPaint,
-      );
-      canvas.drawCircle(
-        Offset(size.x * 0.65, size.y * 0.38),
-        size.x * 0.18,
-        highlightPaint,
-      );
-      canvas.drawCircle(
-        Offset(size.x * 0.5, size.y * 0.28),
-        size.x * 0.2,
-        highlightPaint,
-      );
-
-      // Little round berries/flowers
-      final flowerPaint = Paint()
-        ..color = (rng.nextBool())
-            ? const Color(0xFFE91E63)
-            : const Color(0xFFFFCA28);
-      for (int i = 0; i < 5; i++) {
-        final fx = size.x * (0.2 + (i * 0.15));
-        final fy = size.y * (0.35 + (i % 2) * 0.2);
-        canvas.drawCircle(Offset(fx, fy), 2.5, flowerPaint);
+      final w = size.x;
+      final h = size.y;
+      final floorLocal = game.ground.groundY - position.y;
+      final distAboveFloor = (floorLocal - h).clamp(0.0, 180.0);
+      final dynamicShadow = (1.0 - distAboveFloor / 220.0).clamp(0.32, 1.0);
+      if (floorLocal >= h - 4) {
+        _shadowPaint.color = Color.fromRGBO(6, 9, 14, 0.32 * dynamicShadow * shadowMult);
+        canvas.drawOval(
+          Rect.fromCenter(
+            center: Offset(w * 0.5, floorLocal - 2.0),
+            width: w * 0.86 * dynamicShadow * shadowMult,
+            height: 7.5 * dynamicShadow * shadowMult,
+          ),
+          _shadowPaint,
+        );
       }
 
+      if (_themedArt == null || _themedArtEpoch != _epoch) {
+        _themedArt?.dispose();
+        _themedArtEpoch = _epoch;
+        _themedArt = _recordFurballPicture(w, h, _epoch);
+      }
+
+      final cx = w * 0.50;
+      final cy = h * 0.50;
+      canvas.save();
+      // Floor bounce squash BEFORE rolling spin so landing compresses vertically against the ground
+      canvas.translate(cx, h);
+      canvas.scale(
+        1.0 + _furballBounceSquash * 0.14,
+        1.0 - _furballBounceSquash * 0.13,
+      );
+      canvas.translate(0.0, -(h - cy));
+      canvas.rotate(_furballRollAngle);
+      canvas.drawPicture(_themedArt!);
       canvas.restore();
     });
+  }
+
+  static ui.Picture _recordFurballPicture(double w, double h, String epoch) {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final (furLight, furMid, furDark, chestFur, rimC) = switch (epoch) {
+      'FOREST' || 'RAIN' => (
+        const Color(0xFF9BE65E),
+        const Color(0xFF429E31),
+        const Color(0xFF1D5417),
+        const Color(0xFFE7FAB9),
+        const Color(0xFF0F2D0B),
+      ),
+      'ICE' => (
+        const Color(0xFFD8FAFF),
+        const Color(0xFF5DC4E8),
+        const Color(0xFF21698F),
+        const Color(0xFFFFFFFF),
+        const Color(0xFF0E354A),
+      ),
+      'VOLCANO' => (
+        const Color(0xFFFF9654),
+        const Color(0xFFD63B1A),
+        const Color(0xFF6B1408),
+        const Color(0xFFFFDFAA),
+        const Color(0xFF2B0804),
+      ),
+      'COSMOS' => (
+        const Color(0xFFD69EFF),
+        const Color(0xFF8147C4),
+        const Color(0xFF391966),
+        const Color(0xFFF5DEFF),
+        const Color(0xFF1B0A33),
+      ),
+      _ => (
+        const Color(0xFFFFA85C),
+        const Color(0xFFD95826),
+        const Color(0xFF70220D),
+        const Color(0xFFFFE5BD),
+        const Color(0xFF330F06),
+      ),
+    };
+
+    final r = math.min(w, h) * 0.43;
+    const tufts = 26;
+    final furPath = Path();
+    for (int i = 0; i < tufts; i++) {
+      final a0 = (i / tufts) * math.pi * 2;
+      final aMid = ((i + 0.5) / tufts) * math.pi * 2;
+      final aNext = ((i + 1) / tufts) * math.pi * 2;
+      final lockLen = r * (i.isEven ? 1.22 : 1.16);
+      final swirl = (i.isEven ? 0.10 : -0.07);
+      final px = math.cos(a0) * r;
+      final py = math.sin(a0) * r;
+      final tx = math.cos(aMid + swirl) * lockLen;
+      final ty = math.sin(aMid + swirl) * lockLen;
+      final nx = math.cos(aNext) * r;
+      final ny = math.sin(aNext) * r;
+      if (i == 0) furPath.moveTo(px, py);
+      furPath.quadraticBezierTo(tx, ty, nx, ny);
+    }
+    furPath.close();
+
+    canvas.drawPath(
+      furPath,
+      Paint()
+        ..shader = RadialGradient(
+          center: const Alignment(-0.28, -0.32),
+          colors: [furLight, furMid, furDark],
+          stops: const [0.0, 0.58, 1.0],
+        ).createShader(Rect.fromCircle(center: Offset.zero, radius: r * 1.22)),
+    );
+
+    canvas.save();
+    canvas.clipPath(furPath);
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(0, r * 0.34), width: r * 1.38, height: r * 0.96),
+      Paint()..color = chestFur.withValues(alpha: 0.78),
+    );
+    final lightHair = Paint()
+      ..color = furLight.withValues(alpha: 0.72)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.0
+      ..strokeCap = StrokeCap.round;
+    final darkHair = Paint()
+      ..color = furDark.withValues(alpha: 0.45)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.7
+      ..strokeCap = StrokeCap.round;
+    for (int k = 0; k < 14; k++) {
+      final angle = k * (math.pi * 2 / 7) + (k ~/ 7) * 0.4;
+      final dist = r * (0.28 + (k ~/ 7) * 0.34);
+      final sx = math.cos(angle) * dist;
+      final sy = math.sin(angle) * dist;
+      final ex = sx + math.cos(angle + 0.65) * 6.5;
+      final ey = sy + math.sin(angle + 0.65) * 6.5;
+      canvas.drawPath(
+        Path()
+          ..moveTo(sx, sy)
+          ..quadraticBezierTo((sx + ex) * 0.5 + 1.8, (sy + ey) * 0.5 - 1.5, ex, ey),
+        k.isEven ? lightHair : darkHair,
+      );
+    }
+    canvas.restore();
+
+    canvas.drawPath(
+      furPath,
+      Paint()
+        ..color = rimC
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.9
+        ..strokeJoin = StrokeJoin.round,
+    );
+
+    final rimStroke = Paint()
+      ..color = rimC
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    for (final ex in [-r * 0.32, r * 0.32]) {
+      final ey = -r * 0.14;
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset(ex, ey), width: 10.2, height: 11.6),
+        Paint()..color = Colors.white,
+      );
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset(ex, ey), width: 10.2, height: 11.6),
+        rimStroke,
+      );
+      canvas.drawCircle(Offset(ex - 1.2, ey + 0.4), 3.1, Paint()..color = const Color(0xFF1A1B22));
+      canvas.drawCircle(Offset(ex - 2.2, ey - 1.6), 1.25, Paint()..color = Colors.white);
+    }
+
+    final cheekPaint = Paint()..color = const Color(0x66FF5C8A);
+    for (final cxOff in [-r * 0.54, r * 0.54]) {
+      canvas.drawOval(Rect.fromCenter(center: Offset(cxOff, r * 0.12), width: 6.5, height: 4.0), cheekPaint);
+    }
+
+    final mouthRect = Rect.fromCenter(center: Offset(0, r * 0.36), width: r * 0.72, height: r * 0.34);
+    canvas.drawOval(mouthRect, Paint()..color = const Color(0xFF2B0A0D));
+    final toothPaint = Paint()..color = const Color(0xFFFFFDF0);
+    for (final tx in [-r * 0.18, r * 0.18]) {
+      canvas.drawPath(
+        Path()
+          ..moveTo(tx - 2.8, mouthRect.bottom - 1.2)
+          ..lineTo(tx, mouthRect.top + 1.8)
+          ..lineTo(tx + 2.8, mouthRect.bottom - 1.2)
+          ..close(),
+        toothPaint,
+      );
+    }
+    return recorder.endRecording();
   }
 
   void _renderBird(Canvas canvas) {
@@ -1718,12 +2196,17 @@ class Obstacle extends PositionComponent
         body,
         Paint()..shader = LinearGradient(colors: colors).createShader(rect),
       );
+      // Mario warp-pipe cylindrical vertical specular highlight band
+      canvas.drawRect(
+        Rect.fromLTWH(w * 0.22, 0, math.max(5.0, w * 0.16), h),
+        Paint()..color = const Color(0x52FFFFFF),
+      );
       canvas.drawPath(
         body,
         Paint()
-          ..color = colors.last
+          ..color = const Color(0xFF141821)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2,
+          ..strokeWidth = 2.2,
       );
       final lipY = hanging ? h - 18 : 0.0;
       final capRect = Rect.fromLTWH(0, lipY, w, 18);
@@ -1731,14 +2214,18 @@ class Obstacle extends PositionComponent
         RRect.fromRectAndRadius(capRect, const Radius.circular(6)),
         Paint()
           ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [colors[0], colors[1], colors[2]],
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: [colors[1], colors[0], colors[1], colors[2]],
+            stops: const [0.0, 0.26, 0.65, 1.0],
           ).createShader(capRect),
       );
       canvas.drawRRect(
         RRect.fromRectAndRadius(capRect, const Radius.circular(6)),
-        Paint()..color = colors.last..style = PaintingStyle.stroke..strokeWidth = 1.6,
+        Paint()
+          ..color = const Color(0xFF141821)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0,
       );
       canvas.drawLine(
         Offset(5, lipY + 3.5),
@@ -2085,86 +2572,90 @@ class Obstacle extends PositionComponent
     }
   }
 
+  static ui.Picture _recordLavaBasePicture(double w, double h) {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final glowRect = Rect.fromCenter(
+      center: Offset(w * 0.5, h - 6),
+      width: w * 1.6,
+      height: 32,
+    );
+    canvas.drawOval(
+      glowRect,
+      Paint()
+        ..shader = const RadialGradient(
+          colors: [
+            Color(0x55FF3D00),
+            Color(0x28FF9100),
+            Colors.transparent,
+          ],
+          stops: [0.0, 0.5, 1.0],
+        ).createShader(glowRect),
+    );
+    final basaltPath = Path()
+      ..moveTo(2, h)
+      ..quadraticBezierTo(w * 0.15, h - 12, w * 0.35, h - 9)
+      ..quadraticBezierTo(w * 0.5, h - 13, w * 0.65, h - 9)
+      ..quadraticBezierTo(w * 0.85, h - 12, w - 2, h)
+      ..close();
+    canvas.drawPath(
+      basaltPath,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF2E1C14), Color(0xFF1B0E09), Color(0xFF0F0805)],
+        ).createShader(Rect.fromLTWH(0, h - 16, w, 16)),
+    );
+    final crackPaint = Paint()
+      ..color = const Color(0xCCFF5722)
+      ..strokeWidth = 1.4
+      ..style = PaintingStyle.stroke;
+    canvas.drawLine(Offset(w * 0.16, h - 3), Offset(w * 0.28, h - 8), crackPaint);
+    canvas.drawLine(Offset(w * 0.72, h - 4), Offset(w * 0.84, h - 8), crackPaint);
+    return recorder.endRecording();
+  }
+
   /// 🌋 Renders fluid, bubbling molten lava with organic splashing magma and basalt rim
   void _renderLavaPit(Canvas canvas) {
     _renderGroundObstacle(canvas, (shadowMult) {
       final w = size.x;
       final h = size.y;
 
-      // 1. Ambient Pulsing Thermal Magma Glow
-      final glowPulse = 0.85 + math.sin(age * 4.0) * 0.15;
-      final glowRect = Rect.fromCenter(
-        center: Offset(w * 0.5, h - 6),
-        width: w * 1.6,
-        height: 32,
-      );
-      final glowShader = RadialGradient(
-        colors: [
-          Color(0x66FF3D00).withValues(alpha: 0.55 * glowPulse),
-          Color(0x33FF9100).withValues(alpha: 0.30 * glowPulse),
-          Colors.transparent,
-        ],
-        stops: const [0.0, 0.5, 1.0],
-      ).createShader(glowRect);
-      canvas.drawOval(glowRect, Paint()..shader = glowShader);
-
-      // 2. Basalt Crust Pit Reservoir (Dark cooled magma rock rim with rounded organic edges)
-      final basaltPath = Path()
-        ..moveTo(2, h)
-        ..quadraticBezierTo(w * 0.15, h - 12, w * 0.35, h - 9)
-        ..quadraticBezierTo(w * 0.5, h - 13, w * 0.65, h - 9)
-        ..quadraticBezierTo(w * 0.85, h - 12, w - 2, h)
-        ..close();
-
-      final basaltShader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: const [
-          Color(0xFF2E1C14), // Charred volcanic rock
-          Color(0xFF1B0E09),
-          Color(0xFF0F0805),
-        ],
-      ).createShader(Rect.fromLTWH(0, h - 16, w, 16));
-      canvas.drawPath(basaltPath, Paint()..shader = basaltShader);
-
-      // Basalt jagged glowing crack lines
-      final crackPaint = Paint()
-        ..color = const Color(0xFFFF5722).withValues(alpha: 0.80)
-        ..strokeWidth = 1.4
-        ..style = PaintingStyle.stroke;
-      canvas.drawLine(
-        Offset(w * 0.16, h - 3),
-        Offset(w * 0.28, h - 8),
-        crackPaint,
-      );
-      canvas.drawLine(
-        Offset(w * 0.72, h - 4),
-        Offset(w * 0.84, h - 8),
-        crackPaint,
-      );
+      // 1-2. Static Basalt Crust Pit Reservoir & Glow (baked once per LavaPit)
+      _lavaBaseArt ??= _recordLavaBasePicture(w, h);
+      canvas.drawPicture(_lavaBaseArt!);
 
       // 3. Fluid Liquid Magma Pool Surface (Viscous undulating molten wave)
-      final magmaPoolPath = Path()..moveTo(w * 0.10, h);
+      _workPath
+        ..reset()
+        ..moveTo(w * 0.10, h);
       for (double x = w * 0.10; x <= w * 0.90; x += 4.0) {
         final normX = (x - w * 0.10) / (w * 0.80);
         final wave = math.sin(age * 5.5 + normX * math.pi * 3) * 1.8;
         final y = h - 5 - math.sin(normX * math.pi) * 3.5 + wave;
-        magmaPoolPath.lineTo(x, y);
+        _workPath.lineTo(x, y);
       }
-      magmaPoolPath.lineTo(w * 0.90, h);
-      magmaPoolPath.close();
+      _workPath.lineTo(w * 0.90, h);
+      _workPath.close();
 
-      final magmaShader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: const [
-          Color(0xFFFFF176), // White-hot molten surface
-          Color(0xFFFF9100), // Blazing liquid orange
-          Color(0xFFD50000), // Viscous crimson magma
-        ],
-        stops: const [0.0, 0.45, 1.0],
-      ).createShader(Rect.fromLTWH(w * 0.10, h - 14, w * 0.80, 14));
-      canvas.drawPath(magmaPoolPath, Paint()..shader = magmaShader);
+      final poolKey = '${w.toInt()}|${h.toInt()}';
+      if (_lavaPoolShaderKey != poolKey) {
+        _lavaPoolShaderKey = poolKey;
+        _lavaPoolShader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color(0xFFFFF176),
+            Color(0xFFFF9100),
+            Color(0xFFD50000),
+          ],
+          stops: [0.0, 0.45, 1.0],
+        ).createShader(Rect.fromLTWH(w * 0.10, h - 14, w * 0.80, 14));
+      }
+      _workFillPaint.shader = _lavaPoolShader;
+      canvas.drawPath(_workPath, _workFillPaint);
+      _workFillPaint.shader = null;
 
       // 4. Fluid Magma Bubbles (Organic popping liquid domes)
       for (int b = 0; b < 3; b++) {
@@ -2173,97 +2664,77 @@ class Obstacle extends PositionComponent
         final by = h - 6 - (bubbleProgress * 7.0);
         final br = (2.5 + b * 0.8) * math.sin(bubbleProgress * math.pi);
         if (br > 0.5) {
-          canvas.drawCircle(
-            Offset(bx, by),
-            br,
-            Paint()..color = const Color(0xFFFF9100),
-          );
-          canvas.drawCircle(
-            Offset(bx, by - br * 0.2),
-            br * 0.55,
-            Paint()..color = const Color(0xFFFFFDE7),
-          );
+          _workFillPaint.color = const Color(0xFFFF9100);
+          canvas.drawCircle(Offset(bx, by), br, _workFillPaint);
+          _workFillPaint.color = const Color(0xFFFFFDE7);
+          canvas.drawCircle(Offset(bx, by - br * 0.2), br * 0.55, _workFillPaint);
         }
       }
 
-      // 5. Dynamic Liquid Magma Geyser Splash (Organic fluid splash tendrils)
-      final splashHeight = (h * 0.65) + math.sin(age * 6.0) * 5.0;
-      final spoutApexX = w * 0.5 + math.sin(age * 3.5) * 3.0;
+      // 5. Explosive Boiling Lava Splash Blast (swirling molten spray globs + mist halo, NO keyhole candle box)
+      final splashHeight = (h * 0.76) + math.sin(age * 6.0) * 6.0;
+      final spoutApexX = w * 0.5 + math.sin(age * 3.5) * 4.0;
       final spoutApexY = h - splashHeight;
 
-      final fluidSpoutPath = Path()
-        ..moveTo(w * 0.30, h - 5)
-        ..cubicTo(
-          w * 0.36 + math.sin(age * 7.0) * 3.5,
-          h - splashHeight * 0.45,
-          spoutApexX - 5 + math.cos(age * 8.0) * 2.5,
-          spoutApexY + splashHeight * 0.25,
-          spoutApexX,
-          spoutApexY,
-        )
-        ..cubicTo(
-          spoutApexX + 5 - math.cos(age * 8.0) * 2.5,
-          spoutApexY + splashHeight * 0.25,
-          w * 0.64 - math.sin(age * 7.0) * 3.5,
-          h - splashHeight * 0.45,
-          w * 0.70,
-          h - 5,
-        )
-        ..close();
-
-      final fluidSpoutShader =
-          LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
+      // Glowing magma mist wake rising from crater
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset(spoutApexX, h - splashHeight * 0.45),
+          width: w * 0.58,
+          height: splashHeight * 0.92,
+        ),
+        Paint()
+          ..shader = RadialGradient(
             colors: const [
-              Color(0xFFFFF9C4), // White-hot liquid tip
-              Color(0xFFFFAB00), // Vibrant amber molten liquid
-              Color(0xFFFF3D00), // Blazing red-orange magma
-              Color(0xFFB71C1C), // Deep crimson base
+              Color(0x99FFAB00),
+              Color(0x55FF3D00),
+              Colors.transparent,
             ],
-            stops: const [0.0, 0.35, 0.75, 1.0],
-          ).createShader(
-            Rect.fromLTWH(w * 0.25, spoutApexY, w * 0.5, splashHeight),
-          );
-      canvas.drawPath(fluidSpoutPath, Paint()..shader = fluidSpoutShader);
+          ).createShader(Rect.fromLTWH(w * 0.15, spoutApexY - 6, w * 0.7, splashHeight + 12)),
+      );
 
-      // Inner bright hot fluid stream
-      final innerFluidPath = Path()
-        ..moveTo(w * 0.40, h - 5)
-        ..quadraticBezierTo(
-          spoutApexX + math.sin(age * 6.0) * 1.5,
-          h - splashHeight * 0.5,
-          spoutApexX,
-          spoutApexY + 3,
-        )
-        ..quadraticBezierTo(
-          spoutApexX - math.sin(age * 6.0) * 1.5,
-          h - splashHeight * 0.5,
-          w * 0.60,
-          h - 5,
-        )
+      // Low molten lava collar lapping from pit rim
+      final collarH = math.min(26.0, splashHeight * 0.38);
+      final collarPath = Path()
+        ..moveTo(w * 0.14, h - 4)
+        ..quadraticBezierTo(w * 0.22, h - collarH * 0.85, w * 0.28, h - collarH)
+        ..quadraticBezierTo(w * 0.40, h - collarH * 0.55, spoutApexX, h - collarH * 1.25)
+        ..quadraticBezierTo(w * 0.60, h - collarH * 0.55, w * 0.72, h - collarH)
+        ..quadraticBezierTo(w * 0.78, h - collarH * 0.85, w * 0.86, h - 4)
         ..close();
       canvas.drawPath(
-        innerFluidPath,
+        collarPath,
         Paint()
-          ..shader =
-              LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: const [
-                  Color(0xFFFFFFFF),
-                  Color(0xFFFFF59D),
-                  Color(0xFFFF9100),
-                ],
-              ).createShader(
-                Rect.fromLTWH(
-                  w * 0.38,
-                  spoutApexY + 3,
-                  w * 0.24,
-                  splashHeight - 3,
-                ),
-              ),
+          ..shader = const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFFFFF59D), Color(0xFFFF9100), Color(0xFFB71C1C)],
+          ).createShader(Rect.fromLTWH(w * 0.14, h - collarH * 1.3, w * 0.72, collarH * 1.3)),
       );
+
+      // Rising molten splash globs & white-hot magma droplets spraying upward & outward
+      const magmaGlobCount = 11;
+      for (int g = 0; g < magmaGlobCount; g++) {
+        final frac = (g + 0.3) / magmaGlobCount;
+        final spread = math.sin(age * 9.5 + g * 1.45) * (5.0 + frac * 14.0);
+        final gx = ui.lerpDouble(w * 0.5, spoutApexX, frac)! + spread;
+        final gy = (h - 8.0) - frac * splashHeight;
+        final gr = (9.0 - frac * 4.8) * (0.85 + 0.2 * math.cos(g * 2.0));
+        final c = frac > 0.7
+            ? const Color(0xFFFFF9C4)
+            : (g.isEven ? const Color(0xFFFF9100) : const Color(0xFFFF3D00));
+        canvas.drawOval(
+          Rect.fromCenter(center: Offset(gx, gy), width: gr * 1.35, height: gr * 1.45),
+          Paint()..color = c,
+        );
+        if (frac > 0.3) {
+          canvas.drawCircle(
+            Offset(gx - gr * 0.18, gy - gr * 0.18),
+            gr * 0.38,
+            Paint()..color = const Color(0xCCFFFFFF),
+          );
+        }
+      }
 
       // 6. Flying Liquid Magma Droplets & Embers (Arching in gravity)
       final sparkYellow = Paint()..color = const Color(0xFFFFF59D);

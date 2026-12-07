@@ -46,7 +46,17 @@ class Player extends PositionComponent
   double shieldTimer = 0;
   double magnetTimer = 0;
   double invincibleTimer = 0;
+  double spinDashTimer = 0;
+  double spinDashCooldown = 0;
+  double rollTimer = 0;
+  bool _rollQueued = false;
+  double _dashVisualOffsetX = 0;
+
+  bool get isSpinDashing => spinDashTimer > 0;
+  bool get isRolling => rollTimer > 0;
+
   final cart = CartPower();
+  RectangleHitbox? _bodyHitbox;
   RectangleHitbox? _bumper;
   double _cartDistance = 0;
   CartPowerState get cartState => cart.charges <= 0
@@ -154,6 +164,31 @@ class Player extends PositionComponent
   static final Paint _bubbleRimPaint = Paint()
     ..style = PaintingStyle.stroke
     ..strokeWidth = 2.4;
+  static final List<ui.Shader?> _bubbleFillBuckets = List<ui.Shader?>.filled(
+    8,
+    null,
+  );
+  static final List<ui.Shader?> _bubbleRimBuckets = List<ui.Shader?>.filled(
+    8,
+    null,
+  );
+  static final List<ui.Shader?> _giantAuraBuckets = List<ui.Shader?>.filled(
+    8,
+    null,
+  );
+  static final List<ui.Shader?> _invincibleAuraBuckets = List<ui.Shader?>.filled(
+    8,
+    null,
+  );
+  static const int _hoopShaderBuckets = 72;
+  static final List<ui.Shader?> _magnetBackHoopBuckets = List<ui.Shader?>.filled(
+    _hoopShaderBuckets,
+    null,
+  );
+  static final List<ui.Shader?> _magnetFrontHoopBuckets =
+      List<ui.Shader?>.filled(_hoopShaderBuckets, null);
+  static double _cachedMagnetRx = -1;
+  static double _cachedMagnetRy = -1;
   static final Path _fxPath = Path();
 
   // Skin system
@@ -172,9 +207,12 @@ class Player extends PositionComponent
     skin = SkinRegistry.createInstance(game.coinManager.activeSkinId);
     size = Vector2(80, 96); // Bigger dino size!
     _resetPosition();
-    add(
-      RectangleHitbox(size: size * 0.75, position: size * 0.125, isSolid: true),
+    _bodyHitbox = RectangleHitbox(
+      size: size * 0.75,
+      position: size * 0.125,
+      isSolid: true,
     );
+    add(_bodyHitbox!);
     _bumper = RectangleHitbox(
       position: Vector2(78, 68),
       size: Vector2(11, 22),
@@ -195,6 +233,11 @@ class Player extends PositionComponent
     shieldTimer = 0;
     magnetTimer = 0;
     giantTimer = 0;
+    spinDashTimer = 0;
+    spinDashCooldown = 0;
+    rollTimer = 0;
+    _rollQueued = false;
+    _dashVisualOffsetX = 0;
     scale = Vector2.all(1.0);
 
     // FIX: Force remove jetpack, space physics and squash/stretch on revive!
@@ -248,6 +291,7 @@ class Player extends PositionComponent
     );
     game.particlePool.emitJumpDust(position + Vector2(size.x / 2, size.y / 2));
     game.particlePool.emitNearMiss(position + Vector2(size.x / 2, size.y / 2));
+    AudioManager.playGameOver();
     AudioManager.playGameOverBgm();
     game.triggerShake(duration: 0.5, intensity: 6.0);
   }
@@ -322,6 +366,40 @@ class Player extends PositionComponent
     if (shieldTimer > 0) shieldTimer -= dt;
     if (magnetTimer > 0) magnetTimer -= dt;
     if (invincibleTimer > 0) invincibleTimer -= dt;
+    if (spinDashCooldown > 0) {
+      spinDashCooldown = math.max(0.0, spinDashCooldown - dt);
+    }
+    if (spinDashTimer > 0) {
+      spinDashTimer = math.max(0.0, spinDashTimer - dt);
+      _dashVisualOffsetX =
+          math.sin((spinDashTimer / 0.48) * math.pi) * 36.0;
+      if ((_totalElapsed * 28).floor() % 2 == 0) {
+        game.particlePool.emitDesertFootstepDust(
+          Vector2(position.x + 12, position.y + size.y * scale.y - 6),
+        );
+      }
+    } else {
+      _dashVisualOffsetX = 0;
+    }
+    if (rollTimer > 0) {
+      rollTimer = math.max(0.0, rollTimer - dt);
+      if ((_totalElapsed * 24).floor() % 2 == 0) {
+        game.particlePool.emitDesertFootstepDust(
+          Vector2(position.x + 16, position.y + size.y * scale.y - 4),
+        );
+      }
+    }
+    if (_bodyHitbox != null) {
+      if (rollTimer > 0) {
+        _bodyHitbox!
+          ..size = Vector2(size.x * 0.72, size.y * 0.36)
+          ..position = Vector2(size.x * 0.14, size.y * 0.56);
+      } else {
+        _bodyHitbox!
+          ..size = size * 0.75
+          ..position = size * 0.125;
+      }
+    }
     if (giantTimer > 0) {
       giantTimer -= dt;
       if (giantTimer <= 0) {
@@ -408,10 +486,64 @@ class Player extends PositionComponent
 
   void _updateGroundPhysics(double dt) {
     _prevVelocityY = velocityY;
+    final prevBottom = position.y + size.y * scale.y;
     velocityY += gravity * dt;
     position.y += velocityY * dt;
+    final newBottom = position.y + size.y * scale.y;
 
-    final groundY = game.ground.groundY - size.y * scale.y;
+    // Trigger interactive "?" relic blocks on upward/apex overlap
+    final pW = size.x * scale.x;
+    final pH = size.y * scale.y;
+    for (final qb in game.spawnManager.questionBlocks) {
+      if (qb.used) continue;
+      if (position.x + pW * 0.82 >= qb.position.x &&
+          position.x + pW * 0.18 <= qb.position.x + qb.size.x &&
+          position.y <= qb.position.y + qb.size.y &&
+          newBottom >= qb.position.y) {
+        qb.trigger(this);
+      }
+    }
+
+    // One-way elevated platform landing check
+    if (velocityY >= 0) {
+      final footLeft = position.x + pW * 0.24;
+      final footRight = position.x + pW * 0.76;
+      for (final plat in game.spawnManager.platforms) {
+        if (footRight >= plat.position.x + 4 &&
+            footLeft <= plat.position.x + plat.size.x - 4 &&
+            prevBottom <= plat.topY + 12.0 &&
+            newBottom >= plat.topY) {
+          position.y = plat.topY - pH;
+          final footPos = Vector2(
+            position.x + pW * 0.45,
+            plat.topY,
+          );
+          if (!isOnGround) {
+            game.particlePool.emitJumpDust(footPos);
+            if (_prevVelocityY > 200) {
+              squashX = 1.22;
+              squashY = 0.78;
+              AudioManager.playLand();
+            }
+            _jumpCutApplied = false;
+          }
+          velocityY = 0;
+          isOnGround = true;
+          jumpsLeft = 2;
+          if (_rollQueued) {
+            _rollQueued = false;
+            rollTimer = 0.45;
+          }
+          if (_jumpBufferTimer > 0) {
+            _jumpBufferTimer = 0;
+            jump();
+          }
+          return;
+        }
+      }
+    }
+
+    final groundY = game.ground.groundY - pH;
 
     // Check if player hits erupting lava geyser spikes (in air or ground)
     if (game.ground.hitsLavaSprout(
@@ -456,12 +588,18 @@ class Player extends PositionComponent
           if (_prevVelocityY > 200) {
             squashX = 1.25;
             squashY = 0.75;
+            AudioManager.playLand();
           }
           _jumpCutApplied = false;
         }
         velocityY = 0;
         isOnGround = true;
         jumpsLeft = 2;
+
+        if (_rollQueued) {
+          _rollQueued = false;
+          rollTimer = 0.45;
+        }
 
         if (_jumpBufferTimer > 0) {
           _jumpBufferTimer = 0;
@@ -525,16 +663,22 @@ class Player extends PositionComponent
     if (shieldTimer > 0) {
       shieldTimer = 0;
       game.coinManager.recordShieldHit();
+      AudioManager.playShieldBreak();
     } else {
       lives--;
+      if (lives > 0) {
+        AudioManager.playHit();
+      }
     }
 
     if (lives <= 0) {
+      AudioManager.playSplashBlast();
       die();
       return;
     }
 
     // Bounce out of lava with invincibility
+    AudioManager.playSplashBlast();
     GameVibration.vibrate();
     velocityY = jumpForce * 1.2; // Huge bounce
     invincibleTimer = 2.0;
@@ -638,7 +782,10 @@ class Player extends PositionComponent
 
     _jumpCutApplied = false;
     _coyoteTimer = 0;
-    skin.onJump(doubleJump: jumpsLeft == 1 && !isOnGround);
+    rollTimer = 0;
+    _rollQueued = false;
+    final isDouble = jumpsLeft == 1 && !isOnGround;
+    skin.onJump(doubleJump: isDouble);
     velocityY = jumpForce;
     isOnGround = false;
     jumpsLeft--;
@@ -648,6 +795,7 @@ class Player extends PositionComponent
     squashX = 0.75;
     squashY = 1.25;
 
+    AudioManager.playJump(doubleJump: isDouble);
     game.coinManager.recordJump();
     game.particlePool.emitJumpDust(
       Vector2(
@@ -659,6 +807,51 @@ class Player extends PositionComponent
 
   void onJumpRelease() {
     _isJumpReleased = true;
+  }
+
+  /// Swipe-right Spin Dash surge: lunges forward spinning and smashes through
+  /// destructible ground obstacles (cacti, crawlers, boulders).
+  void spinDash() {
+    if (game.state != GameState.playing || isDead) return;
+    if (spinDashTimer > 0 || spinDashCooldown > 0) return;
+
+    rollTimer = 0;
+    _rollQueued = false;
+    spinDashTimer = 0.48;
+    spinDashCooldown = 1.45;
+    squashX = 1.26;
+    squashY = 0.80;
+    velocityY = math.min(velocityY, 0.0);
+
+    game.particlePool.emitJumpDust(
+      Vector2(position.x + 12, position.y + size.y * scale.y),
+    );
+    AudioManager.playSpinDash();
+    GameVibration.lightImpact();
+  }
+
+  /// Swipe-down move: tucks into a compact low forward spin roll on ground
+  /// (halving hitbox height to roll under pipes/birds) or fast-falls mid-air.
+  void rollOrSlam() {
+    if (game.state != GameState.playing || isDead) return;
+    if (!isOnGround) {
+      velocityY = math.max(velocityY, 720.0);
+      _rollQueued = true;
+      squashX = 0.80;
+      squashY = 1.24;
+      AudioManager.playRollSlam();
+      GameVibration.lightImpact();
+      return;
+    }
+    if (rollTimer > 0.15) return;
+    rollTimer = 0.65;
+    squashX = 1.20;
+    squashY = 0.72;
+    game.particlePool.emitJumpDust(
+      Vector2(position.x + 16, position.y + size.y * scale.y),
+    );
+    AudioManager.playRollSlam();
+    GameVibration.lightImpact();
   }
 
   void enterSpaceMode() {
@@ -685,6 +878,11 @@ class Player extends PositionComponent
     cart.clear();
     _cartDistance = 0;
     _bumper?.collisionType = CollisionType.inactive;
+    spinDashTimer = 0;
+    spinDashCooldown = 0;
+    rollTimer = 0;
+    _rollQueued = false;
+    _dashVisualOffsetX = 0;
     isDead = false;
     deathTimer = 0;
     deathAngle = 0;
@@ -743,6 +941,13 @@ class Player extends PositionComponent
     }
     final hazard = HazardContactResolver.ownerOf(other);
     if (hazard == null) return;
+    if (spinDashTimer > 0 &&
+        hazard is Obstacle &&
+        hazard.isDestructibleBySpin) {
+      _knockout(hazard.contactOwner);
+      game.triggerHitStop();
+      return;
+    }
     final outcome = HazardContactResolver.resolve(
       hazard,
       giant: giantTimer > 0,
@@ -783,6 +988,7 @@ class Player extends PositionComponent
       obs.absolutePosition + obs.size / 2,
       (obs as HazardContact).impactMaterial,
     );
+    AudioManager.playSmash();
     GameVibration.lightImpact();
     game.triggerShake(duration: 0.15, intensity: 3.0);
   }
@@ -815,6 +1021,7 @@ class Player extends PositionComponent
           position.y + (size.y * scale.y) / 2,
         ),
       );
+      AudioManager.playShieldBreak();
       GameVibration.mediumImpact();
       game.triggerShake(
         duration: 0.2,
@@ -827,6 +1034,9 @@ class Player extends PositionComponent
 
     lives--;
     skin.onDamage();
+    if (lives > 0) {
+      AudioManager.playHit();
+    }
     if (lives <= 0) {
       game.particlePool.emitCuteDeath(
         Vector2(
@@ -916,10 +1126,21 @@ class Player extends PositionComponent
     final showGiant = isPowerupBlinkVisible(giantTimer);
     final showInvincible = isPowerupBlinkVisible(invincibleTimer);
 
-    // 0. Ground Shadow Blob
+    // 0. Ground Shadow Blob (projects onto elevated platform if running above one)
     if (!inSpaceMode && !isDead) {
-      final groundY = game.ground.groundY;
-      final distFromGround = groundY - (position.y + size.y * scale.y);
+      double shadowSurfaceY = game.ground.groundY;
+      final feetY = position.y + size.y * scale.y;
+      final footLeft = position.x + size.x * scale.x * 0.25;
+      final footRight = position.x + size.x * scale.x * 0.75;
+      for (final plat in game.spawnManager.platforms) {
+        if (footRight >= plat.position.x + 4 &&
+            footLeft <= plat.position.x + plat.size.x - 4 &&
+            plat.topY >= feetY - 6 &&
+            plat.topY < shadowSurfaceY) {
+          shadowSurfaceY = plat.topY;
+        }
+      }
+      final distFromGround = shadowSurfaceY - feetY;
       if (distFromGround >= -10 && distFromGround < 300) {
         final shadowScale =
             .65 + (distFromGround / 300.0).clamp(0.0, 1.0) * .35;
@@ -927,7 +1148,7 @@ class Player extends PositionComponent
         int bucket = (distFactor * 7).round();
 
         canvas.save();
-        canvas.translate(size.x / 2, (groundY - position.y) / scale.y);
+        canvas.translate(size.x / 2, (shadowSurfaceY - position.y) / scale.y);
         canvas.scale(shadowScale, 0.25);
         canvas.drawCircle(Offset.zero, size.x * 0.6, _shadowPaints[bucket]);
         canvas.restore();
@@ -986,12 +1207,37 @@ class Player extends PositionComponent
     }
 
     canvas.save();
+    if (_dashVisualOffsetX != 0) {
+      canvas.translate(_dashVisualOffsetX, 0);
+    }
     canvas.translate(size.x / 2, size.y);
-    if (!skin.hasArticulatedMotion) {
+    if (spinDashTimer > 0 || rollTimer > 0) {
+      final isDash = spinDashTimer > 0;
+      final duration = isDash ? 0.48 : 0.65;
+      final rem = isDash ? spinDashTimer : rollTimer;
+      final progress = (1.0 - rem / duration).clamp(0.0, 1.0);
+      final spinAngle = progress * math.pi * (isDash ? 4.0 : 2.5);
+      final scaleFactorX = isDash ? 0.90 : 0.80;
+      final scaleFactorY = isDash ? 0.88 : 0.66;
+      final pivotY = isDash ? -size.y * 0.46 : -size.y * 0.34;
+      canvas.translate(0, pivotY);
+      canvas.scale(scaleFactorX, scaleFactorY);
+      canvas.rotate(spinAngle);
+      canvas.translate(0, -pivotY);
+    } else if (!skin.hasArticulatedMotion) {
       canvas.scale(squashX, squashY);
       if (_currentLean != 0) canvas.rotate(_currentLean);
     }
     canvas.translate(-size.x / 2, -size.y);
+
+    if (spinDashTimer > 0) {
+      _invincibleAuraPaint.color = const Color(0xAA4DF8FF);
+      canvas.drawCircle(
+        Offset(size.x * 0.5, size.y * 0.56),
+        size.x * 0.54,
+        _invincibleAuraPaint,
+      );
+    }
 
     // 0.8 Giant Dino Primal Fire Aura
     if (showGiant) {
@@ -1144,55 +1390,55 @@ class Player extends PositionComponent
     // Smooth organic liquid bubble wobble
     final wobble = math.sin(_totalElapsed * 4.0) * 2.0;
     final bubbleRadius = baseRadius + wobble;
+    final alphaBucket = (alphaPulse * 7).round().clamp(0, 7);
+    final bucketAlpha = alphaBucket / 7.0;
 
-    final bubbleRect = Rect.fromCircle(center: center, radius: bubbleRadius);
+    // 1. Translucent Soap Bubble Fill (unit-rect cached RadialGradient scaled to bubbleRadius)
+    var bubbleFillShader = _bubbleFillBuckets[alphaBucket];
+    if (bubbleFillShader == null) {
+      bubbleFillShader = RadialGradient(
+        center: const Alignment(-0.35, -0.35),
+        radius: 0.95,
+        colors: [
+          const Color(0x45E0F7FA).withValues(alpha: 0.28 * bucketAlpha),
+          const Color(0x2580DEEA).withValues(alpha: 0.16 * bucketAlpha),
+          const Color(0x35F8BBD0).withValues(alpha: 0.22 * bucketAlpha),
+          const Color(0x5500E5FF).withValues(alpha: 0.38 * bucketAlpha),
+        ],
+        stops: const [0.0, 0.45, 0.78, 1.0],
+      ).createShader(const Rect.fromLTWH(-1, -1, 2, 2));
+      _bubbleFillBuckets[alphaBucket] = bubbleFillShader;
+    }
+    _bubbleFillPaint.shader = bubbleFillShader;
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+    canvas.scale(bubbleRadius, bubbleRadius);
+    canvas.drawCircle(Offset.zero, 1.0, _bubbleFillPaint);
+    canvas.restore();
 
-    // 1. Translucent Soap Bubble Fill
-    final bubbleFillShader = RadialGradient(
-      center: const Alignment(-0.35, -0.35),
-      radius: 0.95,
-      colors: [
-        const Color(
-          0x45E0F7FA,
-        ).withValues(alpha: 0.28 * alphaPulse), // Translucent cyan center
-        const Color(0x2580DEEA).withValues(alpha: 0.16 * alphaPulse),
-        const Color(
-          0x35F8BBD0,
-        ).withValues(alpha: 0.22 * alphaPulse), // Soft pink/magenta refraction
-        const Color(
-          0x5500E5FF,
-        ).withValues(alpha: 0.38 * alphaPulse), // Glowing rim edge
-      ],
-      stops: const [0.0, 0.45, 0.78, 1.0],
-    ).createShader(bubbleRect);
-
-    canvas.drawCircle(
-      center,
-      bubbleRadius,
-      _bubbleFillPaint..shader = bubbleFillShader,
-    );
-
-    // 2. Iridescent Rainbow Rim Stroke
-    final rimShader = SweepGradient(
-      center: Alignment.center,
-      startAngle: _totalElapsed * 1.5,
-      endAngle: _totalElapsed * 1.5 + math.pi * 2,
-      colors: [
-        const Color(0xFF00E5FF).withValues(alpha: 0.95 * alphaPulse), // Cyan
-        const Color(0xFFFF4081).withValues(alpha: 0.95 * alphaPulse), // Magenta
-        const Color(0xFFFFD54F).withValues(alpha: 0.95 * alphaPulse), // Gold
-        const Color(0xFF00E676).withValues(alpha: 0.95 * alphaPulse), // Emerald
-        const Color(
-          0xFF00E5FF,
-        ).withValues(alpha: 0.95 * alphaPulse), // Cyan repeat
-      ],
-    ).createShader(bubbleRect);
-
-    canvas.drawCircle(
-      center,
-      bubbleRadius,
-      _bubbleRimPaint..shader = rimShader,
-    );
+    // 2. Iridescent Rainbow Rim Stroke (canvas rotated around static SweepGradient)
+    var rimShader = _bubbleRimBuckets[alphaBucket];
+    if (rimShader == null) {
+      rimShader = SweepGradient(
+        center: Alignment.center,
+        startAngle: 0.0,
+        endAngle: math.pi * 2,
+        colors: [
+          const Color(0xFF00E5FF).withValues(alpha: 0.95 * bucketAlpha),
+          const Color(0xFFFF4081).withValues(alpha: 0.95 * bucketAlpha),
+          const Color(0xFFFFD54F).withValues(alpha: 0.95 * bucketAlpha),
+          const Color(0xFF00E676).withValues(alpha: 0.95 * bucketAlpha),
+          const Color(0xFF00E5FF).withValues(alpha: 0.95 * bucketAlpha),
+        ],
+      ).createShader(const Rect.fromLTWH(-1, -1, 2, 2));
+      _bubbleRimBuckets[alphaBucket] = rimShader;
+    }
+    _bubbleRimPaint.shader = rimShader;
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+    canvas.rotate(_totalElapsed * 1.5);
+    canvas.drawCircle(Offset.zero, bubbleRadius, _bubbleRimPaint);
+    canvas.restore();
 
     // 3. Curved Specular Reflection Arc (Top-Left Glass Highlight)
     _fxPath.reset();
@@ -1218,6 +1464,18 @@ class Player extends PositionComponent
     );
   }
 
+  void _ensureMagnetHoopCacheValid(double rx, double ry) {
+    if ((_cachedMagnetRx - rx).abs() > 0.75 ||
+        (_cachedMagnetRy - ry).abs() > 0.75) {
+      _cachedMagnetRx = rx;
+      _cachedMagnetRy = ry;
+      for (int i = 0; i < _hoopShaderBuckets; i++) {
+        _magnetBackHoopBuckets[i] = null;
+        _magnetFrontHoopBuckets[i] = null;
+      }
+    }
+  }
+
   /// 🧲 3D Hula Hoop Magnet Ring - BACK ARC (Drawn behind Dino's body)
   void _renderHulaHoopMagnetBack(
     Canvas canvas,
@@ -1232,6 +1490,10 @@ class Player extends PositionComponent
 
     // Smooth continuous 360-degree rotation
     final hoopAngle = _totalElapsed * 2.8;
+    final wrappedAngle = hoopAngle % (math.pi * 2);
+    final angleBucket =
+        ((wrappedAngle / (math.pi * 2)) * _hoopShaderBuckets).floor() %
+            _hoopShaderBuckets;
     canvas.save();
     canvas.translate(center.dx, center.dy);
 
@@ -1251,17 +1513,39 @@ class Player extends PositionComponent
     canvas.drawPath(_fxPath, _magnetHaloBack);
 
     // 2. Back Arc Ring Gradient (Behind Dino)
-    final ringShader = SweepGradient(
-      center: Alignment.center,
-      startAngle: hoopAngle,
-      endAngle: hoopAngle + math.pi * 2,
-      colors: [
-        const Color(0x8000E5FF).withValues(alpha: 0.50 * alphaPulse),
-        const Color(0x80E040FB).withValues(alpha: 0.50 * alphaPulse),
-        const Color(0x80FFFF8D).withValues(alpha: 0.50 * alphaPulse),
-        const Color(0x8000E5FF).withValues(alpha: 0.50 * alphaPulse),
-      ],
-    ).createShader(hoopRect);
+    ui.Shader ringShader;
+    if (alphaPulse >= 0.99) {
+      _ensureMagnetHoopCacheValid(rx, ry);
+      var cached = _magnetBackHoopBuckets[angleBucket];
+      if (cached == null) {
+        final bAngle = (angleBucket / _hoopShaderBuckets) * math.pi * 2;
+        cached = SweepGradient(
+          center: Alignment.center,
+          startAngle: bAngle,
+          endAngle: bAngle + math.pi * 2,
+          colors: const [
+            Color(0x4000E5FF),
+            Color(0x40E040FB),
+            Color(0x40FFFF8D),
+            Color(0x4000E5FF),
+          ],
+        ).createShader(hoopRect);
+        _magnetBackHoopBuckets[angleBucket] = cached;
+      }
+      ringShader = cached;
+    } else {
+      ringShader = SweepGradient(
+        center: Alignment.center,
+        startAngle: wrappedAngle,
+        endAngle: wrappedAngle + math.pi * 2,
+        colors: [
+          const Color(0x8000E5FF).withValues(alpha: 0.50 * alphaPulse),
+          const Color(0x80E040FB).withValues(alpha: 0.50 * alphaPulse),
+          const Color(0x80FFFF8D).withValues(alpha: 0.50 * alphaPulse),
+          const Color(0x8000E5FF).withValues(alpha: 0.50 * alphaPulse),
+        ],
+      ).createShader(hoopRect);
+    }
 
     _magnetRingBack.shader = ringShader;
     canvas.drawPath(_fxPath, _magnetRingBack);
@@ -1300,6 +1584,10 @@ class Player extends PositionComponent
 
     // Smooth continuous 360-degree rotation
     final hoopAngle = _totalElapsed * 2.8;
+    final wrappedAngle = hoopAngle % (math.pi * 2);
+    final angleBucket =
+        ((wrappedAngle / (math.pi * 2)) * _hoopShaderBuckets).floor() %
+            _hoopShaderBuckets;
     canvas.save();
     canvas.translate(center.dx, center.dy);
 
@@ -1310,27 +1598,51 @@ class Player extends PositionComponent
     );
 
     // 1. Front Arc Glow Halo
-    final frontArcPath = Path()..addArc(hoopRect, 0, math.pi);
+    _fxPath
+      ..reset()
+      ..addArc(hoopRect, 0, math.pi);
     _magnetHaloFront.color = const Color(
       0xFF00E5FF,
     ).withValues(alpha: 0.25 * alphaPulse);
-    canvas.drawPath(frontArcPath, _magnetHaloFront);
+    canvas.drawPath(_fxPath, _magnetHaloFront);
 
     // 2. Front Arc Ring Gradient (In front of Dino's belly)
-    final ringShader = SweepGradient(
-      center: Alignment.center,
-      startAngle: hoopAngle,
-      endAngle: hoopAngle + math.pi * 2,
-      colors: [
-        const Color(0xCC00E5FF).withValues(alpha: 0.80 * alphaPulse),
-        const Color(0xCCE040FB).withValues(alpha: 0.80 * alphaPulse),
-        const Color(0xCCFFFF8D).withValues(alpha: 0.80 * alphaPulse),
-        const Color(0xCC00E5FF).withValues(alpha: 0.80 * alphaPulse),
-      ],
-    ).createShader(hoopRect);
+    ui.Shader ringShader;
+    if (alphaPulse >= 0.99) {
+      _ensureMagnetHoopCacheValid(rx, ry);
+      var cached = _magnetFrontHoopBuckets[angleBucket];
+      if (cached == null) {
+        final bAngle = (angleBucket / _hoopShaderBuckets) * math.pi * 2;
+        cached = SweepGradient(
+          center: Alignment.center,
+          startAngle: bAngle,
+          endAngle: bAngle + math.pi * 2,
+          colors: const [
+            Color(0xA400E5FF),
+            Color(0xA4E040FB),
+            Color(0xA4FFFF8D),
+            Color(0xA400E5FF),
+          ],
+        ).createShader(hoopRect);
+        _magnetFrontHoopBuckets[angleBucket] = cached;
+      }
+      ringShader = cached;
+    } else {
+      ringShader = SweepGradient(
+        center: Alignment.center,
+        startAngle: wrappedAngle,
+        endAngle: wrappedAngle + math.pi * 2,
+        colors: [
+          const Color(0xCC00E5FF).withValues(alpha: 0.80 * alphaPulse),
+          const Color(0xCCE040FB).withValues(alpha: 0.80 * alphaPulse),
+          const Color(0xCCFFFF8D).withValues(alpha: 0.80 * alphaPulse),
+          const Color(0xCC00E5FF).withValues(alpha: 0.80 * alphaPulse),
+        ],
+      ).createShader(hoopRect);
+    }
 
     _magnetRingFront.shader = ringShader;
-    canvas.drawPath(frontArcPath, _magnetRingFront);
+    canvas.drawPath(_fxPath, _magnetRingFront);
 
     // 3. Front Orbiting Sparkle Nodes (oy >= 0)
     for (int i = 0; i < 4; i++) {
@@ -1361,22 +1673,31 @@ class Player extends PositionComponent
   ) {
     final center = Offset(drawSize.width * 0.5, drawSize.height * 0.52);
     final radius = math.max(drawSize.width, drawSize.height) * 0.65 * pulse;
-    final rect = Rect.fromCircle(center: center, radius: radius);
+    final alphaBucket = (alphaPulse * 7).round().clamp(0, 7);
+    final bucketAlpha = alphaBucket / 7.0;
 
-    final auraShader = RadialGradient(
-      center: Alignment.center,
-      radius: 0.95,
-      colors: [
-        const Color(0xFFFF1744).withValues(alpha: 0.0),
-        const Color(0xFFFF5252).withValues(alpha: 0.16 * alphaPulse),
-        const Color(0xFFFFD600).withValues(alpha: 0.26 * alphaPulse),
-        const Color(0xFFFF1744).withValues(alpha: 0.0),
-      ],
-      stops: const [0.0, 0.45, 0.80, 1.0],
-    ).createShader(rect);
+    var auraShader = _giantAuraBuckets[alphaBucket];
+    if (auraShader == null) {
+      auraShader = RadialGradient(
+        center: Alignment.center,
+        radius: 0.95,
+        colors: [
+          const Color(0xFFFF1744).withValues(alpha: 0.0),
+          const Color(0xFFFF5252).withValues(alpha: 0.16 * bucketAlpha),
+          const Color(0xFFFFD600).withValues(alpha: 0.26 * bucketAlpha),
+          const Color(0xFFFF1744).withValues(alpha: 0.0),
+        ],
+        stops: const [0.0, 0.45, 0.80, 1.0],
+      ).createShader(const Rect.fromLTWH(-1, -1, 2, 2));
+      _giantAuraBuckets[alphaBucket] = auraShader;
+    }
 
     _giantAuraPaint.shader = auraShader;
-    canvas.drawCircle(center, radius, _giantAuraPaint);
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+    canvas.scale(radius, radius);
+    canvas.drawCircle(Offset.zero, 1.0, _giantAuraPaint);
+    canvas.restore();
 
     _giantStrokePaint.color = const Color(
       0xFFFF5252,
@@ -1393,22 +1714,31 @@ class Player extends PositionComponent
   ) {
     final center = Offset(drawSize.width * 0.5, drawSize.height * 0.52);
     final radius = math.max(drawSize.width, drawSize.height) * 0.60 * pulse;
-    final rect = Rect.fromCircle(center: center, radius: radius);
+    final alphaBucket = (alphaPulse * 7).round().clamp(0, 7);
+    final bucketAlpha = alphaBucket / 7.0;
 
-    final sweepShader = SweepGradient(
-      center: Alignment.center,
-      startAngle: _totalElapsed * 3.0,
-      endAngle: _totalElapsed * 3.0 + math.pi * 2,
-      colors: [
-        const Color(0xFFFFD700).withValues(alpha: 0.40 * alphaPulse),
-        const Color(0xFFFFF9C4).withValues(alpha: 0.20 * alphaPulse),
-        const Color(0xFFFFAB00).withValues(alpha: 0.40 * alphaPulse),
-        const Color(0xFFFFD700).withValues(alpha: 0.40 * alphaPulse),
-      ],
-    ).createShader(rect);
+    var sweepShader = _invincibleAuraBuckets[alphaBucket];
+    if (sweepShader == null) {
+      sweepShader = SweepGradient(
+        center: Alignment.center,
+        startAngle: 0.0,
+        endAngle: math.pi * 2,
+        colors: [
+          const Color(0xFFFFD700).withValues(alpha: 0.40 * bucketAlpha),
+          const Color(0xFFFFF9C4).withValues(alpha: 0.20 * bucketAlpha),
+          const Color(0xFFFFAB00).withValues(alpha: 0.40 * bucketAlpha),
+          const Color(0xFFFFD700).withValues(alpha: 0.40 * bucketAlpha),
+        ],
+      ).createShader(const Rect.fromLTWH(-1, -1, 2, 2));
+      _invincibleAuraBuckets[alphaBucket] = sweepShader;
+    }
 
     _invincibleAuraPaint.shader = sweepShader;
-    canvas.drawCircle(center, radius, _invincibleAuraPaint);
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+    canvas.rotate(_totalElapsed * 3.0);
+    canvas.drawCircle(Offset.zero, radius, _invincibleAuraPaint);
+    canvas.restore();
 
     _invincibleGlowPaint.color = const Color(
       0xFFFFD700,

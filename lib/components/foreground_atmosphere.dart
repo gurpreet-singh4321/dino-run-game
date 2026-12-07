@@ -108,60 +108,60 @@ class ForegroundAtmosphere extends PositionComponent with HasGameReference<DinoG
     double h,
     String biome,
   ) {
-    final silhouetteColor = switch (biome) {
-      'DESERT' => const Color(0x40381C13),
-      'FOREST' => const Color(0x46152916),
-      'RAIN' || 'STORM' => const Color(0x4410232D),
-      'ICE' => const Color(0x401D3D54),
-      'VOLCANO' => const Color(0x4A180907),
-      'COSMOS' => const Color(0x44140B29),
-      _ => const Color(0x381A1412),
+    final (backColor, frontColor) = switch (biome) {
+      'DESERT' => (const Color(0x664A2115), const Color(0x8E2F140C)),
+      'FOREST' => (const Color(0x6E183A18), const Color(0x980D240E)),
+      'RAIN' || 'STORM' => (const Color(0x6E122C38), const Color(0x980A1C24)),
+      'ICE' => (const Color(0x661C415C), const Color(0x8A11283B)),
+      'VOLCANO' => (const Color(0x761E0A08), const Color(0xA4100403)),
+      'COSMOS' => (const Color(0x701A0E33), const Color(0x9A0E061E)),
+      _ => (const Color(0x60261913), const Color(0x88160E0A)),
     };
-    _foregroundSilhouettePaint.color = silhouetteColor;
 
-    final span = w + 260.0;
-    for (int i = 0; i < 6; i++) {
-      final seed = i * 213.7;
-      final px = span - ((_scrollOffset + seed * 1.9) % span) - 130.0;
-      final baseW = 24.0 + (i % 3) * 14.0;
-      final peakH = 12.0 + (i % 2) * 8.0;
-      final baseY = h + 2.0;
+    // Continuous dense lower cutaway foliage/terrain silhouette strip
+    // anchored strictly in the lower ground cutaway (never covering obstacles).
+    final bandBaseY = h + 2.0;
+    const scallopSpan = 64.0;
+    final shift = _scrollOffset % scallopSpan;
 
-      _tuftPath.reset();
-      if (biome == 'ICE' || biome == 'COSMOS') {
-        _tuftPath
-          ..moveTo(px - baseW * 0.5, baseY)
-          ..lineTo(px - baseW * 0.22, baseY - peakH)
-          ..lineTo(px + baseW * 0.05, baseY - peakH * 0.55)
-          ..lineTo(px + baseW * 0.25, baseY - peakH * 0.85)
-          ..lineTo(px + baseW * 0.5, baseY)
-          ..close();
-      } else {
-        final tilt = -4.0 - (i % 3) * 2.0;
-        _tuftPath
-          ..moveTo(px - baseW * 0.5, baseY)
-          ..quadraticBezierTo(
-            px - baseW * 0.25 + tilt,
-            baseY - peakH * 0.8,
-            px - baseW * 0.1 + tilt,
-            baseY - peakH,
-          )
-          ..quadraticBezierTo(
-            px + tilt * 0.3,
-            baseY - peakH * 0.45,
-            px + baseW * 0.14,
-            baseY - peakH * 0.72,
-          )
-          ..quadraticBezierTo(
-            px + baseW * 0.32,
-            baseY - peakH * 0.35,
-            px + baseW * 0.5,
-            baseY,
-          )
-          ..close();
-      }
-      canvas.drawPath(_tuftPath, _foregroundSilhouettePaint);
+    _tuftPath.reset();
+    _tuftPath.moveTo(-scallopSpan, bandBaseY);
+    for (double x = -scallopSpan - shift; x <= w + scallopSpan; x += scallopSpan) {
+      final crest = 18.0 + ((x + shift) / scallopSpan).round().abs() % 3 * 5.0;
+      _tuftPath.quadraticBezierTo(
+        x + scallopSpan * 0.25,
+        bandBaseY - crest - 6.0,
+        x + scallopSpan * 0.5,
+        bandBaseY - crest * 0.65,
+      );
+      _tuftPath.quadraticBezierTo(
+        x + scallopSpan * 0.78,
+        bandBaseY - crest - 3.0,
+        x + scallopSpan,
+        bandBaseY - 12.0,
+      );
     }
+    _tuftPath.lineTo(w + scallopSpan, bandBaseY);
+    _tuftPath.close();
+    _foregroundSilhouettePaint.color = backColor;
+    canvas.drawPath(_tuftPath, _foregroundSilhouettePaint);
+
+    // Deeper darker front layer offset faster across bottom 14px edge
+    final frontShift = (_scrollOffset * 1.18) % 52.0;
+    _tuftPath.reset();
+    _tuftPath.moveTo(-52.0, bandBaseY);
+    for (double x = -52.0 - frontShift; x <= w + 52.0; x += 52.0) {
+      _tuftPath.quadraticBezierTo(
+        x + 26.0,
+        bandBaseY - 22.0,
+        x + 52.0,
+        bandBaseY - 8.0,
+      );
+    }
+    _tuftPath.lineTo(w + 52.0, bandBaseY);
+    _tuftPath.close();
+    _foregroundSilhouettePaint.color = frontColor;
+    canvas.drawPath(_tuftPath, _foregroundSilhouettePaint);
   }
 
   void _renderSpeedStreaks(Canvas canvas, double w, double h) {

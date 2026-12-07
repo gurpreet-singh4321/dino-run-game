@@ -209,7 +209,7 @@ class FallingRock extends PositionComponent
     age += dt;
     if (phase == RockPhase.warning && age >= warningDuration) {
       phase = RockPhase.falling;
-      hurtbox.collisionType = CollisionType.active;
+      hurtbox.collisionType = CollisionType.passive;
     }
     if (phase == RockPhase.falling) {
       velocityY += 700 * dt;

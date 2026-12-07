@@ -32,9 +32,17 @@ class NewDinoSkin extends CharacterSkin {
   );
 
   static Image? _dressedTorsoImage;
+  static Image? _mouthCoverImage;
+  static const Rect _mouthPatchRect = Rect.fromLTWH(64.5, 45.2, 22.0, 12.2);
   static final Picture _starterBandanaPic = _recordStarterBandana();
   static final Picture _headCastShadowPic = _recordHeadCastShadow();
   static final Picture _armCastShadowPic = _recordArmCastShadow();
+  static final Paint _expressionPaint = Paint()
+    ..isAntiAlias = true
+    ..filterQuality = FilterQuality.high;
+  static final Path _expressionPath = Path();
+  static final Path _eyelidClipPath = Path()
+    ..addOval(const Rect.fromLTWH(55.2, 25.0, 17.8, 18.0));
 
   static Future<void> preload() async {
     await Flame.images.load('new_dino_rig.png');
@@ -63,6 +71,58 @@ class NewDinoSkin extends CharacterSkin {
         _dressedTorsoImage = await picture.toImage(
           (45 * scale).round(),
           (44 * scale).round(),
+        );
+      } finally {
+        picture.dispose();
+      }
+    }
+    if (_mouthCoverImage == null) {
+      // Pre-bake feathered skin patch matching new_dino_rig.png cheek/chin shading
+      // around the smile & tooth (x=66..85, y=46..56) so open-mouth yawns and
+      // damage grimaces never show a pale-lemon seam or spill past the chin.
+      const scale = 8.0;
+      final recorder = PictureRecorder();
+      final canvas = Canvas(recorder);
+      canvas.save();
+      canvas.scale(scale, scale);
+      canvas.translate(-_mouthPatchRect.left, -_mouthPatchRect.top);
+      final skinShader = Gradient.linear(
+        const Offset(74, 45.8),
+        const Offset(76, 57.2),
+        const [
+          Color(0xFFFFE917),
+          Color(0xFFFFDE11),
+          Color(0xFFFFCB0D),
+          Color(0xFFFBB309),
+        ],
+        const [0.0, 0.34, 0.70, 1.0],
+      );
+      final coverPaint = Paint()
+        ..shader = skinShader
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.85);
+      // Curved smile arc coverage
+      canvas.drawPath(
+        Path()
+          ..moveTo(66.0, 47.0)
+          ..quadraticBezierTo(75.5, 53.9, 84.4, 49.5),
+        Paint()
+          ..shader = skinShader
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = 5.0
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.85),
+      );
+      // White fang tooth coverage
+      canvas.drawOval(
+        const Rect.fromLTWH(71.4, 49.0, 8.2, 7.8),
+        coverPaint,
+      );
+      canvas.restore();
+      final picture = recorder.endRecording();
+      try {
+        _mouthCoverImage = await picture.toImage(
+          (_mouthPatchRect.width * scale).round(),
+          (_mouthPatchRect.height * scale).round(),
         );
       } finally {
         picture.dispose();
@@ -256,23 +316,35 @@ class NewDinoSkin extends CharacterSkin {
     DinoShoeRenderer.paintShoeBody(c, mount, shoeStyle);
   }
 
+  double get _chestLift =>
+      ((0.5 + 0.5 * math.sin(motion.time * 3.2)) * 1.6 +
+          motion.stretch * 1.8 +
+          motion.yawn * 1.0) *
+      (1 - motion.run);
+
   void _arm(Canvas c, bool far) {
     final swing = math.sin(motion.phase * math.pi * 2 + (far ? math.pi : 0));
+    final idleSway =
+        (1 - motion.run) *
+        (1 - motion.drivingMix) *
+        math.sin(motion.time * 3.2 - (far ? 0.6 : 0.0)) *
+        .24;
     if (far) {
       // Anchor the true shoulder joint inside the right chest contour so the
       // arm never detaches when swinging forward during jumps, and extend only
       // the lower forearm & paw clear past the vest.
       c.save();
-      c.translate(71.2, 65.8 + motion.bodyY);
+      c.translate(71.2, 65.8 + motion.bodyY - _chestLift * .55);
       c.rotate(
-        swing * .42 * motion.run -
+        swing * .42 * motion.run +
+            idleSway -
             .24 * (1 - motion.drivingMix) -
             motion.air * .28 -
             motion.damage * .25 -
             motion.drivingMix * .28 -
-            motion.yawn * .25 -
-            motion.stretch * .55 -
-            motion.bounce * .32,
+            motion.yawn * .38 -
+            motion.stretch * .75 -
+            motion.bounce * .45,
       );
       _part(
         c,
@@ -285,17 +357,18 @@ class NewDinoSkin extends CharacterSkin {
       return;
     }
     c.save();
-    c.translate(48, 66 + motion.bodyY);
+    c.translate(48, 66 + motion.bodyY - _chestLift * .55);
     c.rotate(
-      swing * .42 * motion.run -
+      swing * .42 * motion.run +
+          idleSway -
           motion.air * .55 -
           motion.damage * .7 -
           motion.drivingMix * 1.3 -
-          motion.yawn * 1.8 -
-          motion.stretch * 1.15 -
-          motion.bounce * .55 -
-          (motion.wave * (2.45 + .2 * math.sin(motion.idleTime * 13)) +
-              motion.wag * math.sin(motion.idleTime * 12) * .25),
+          motion.yawn * 2.1 -
+          motion.stretch * 1.45 -
+          motion.bounce * .75 -
+          (motion.wave * (2.45 + .25 * math.sin(motion.idleTime * 13)) +
+              motion.wag * math.sin(motion.idleTime * 12) * .35),
     );
     _part(
       c,
@@ -341,11 +414,12 @@ class NewDinoSkin extends CharacterSkin {
     }
     canvas.restore();
     _leg(canvas, false);
+    final chestLift = _chestLift;
     final torsoRect = Rect.fromLTWH(
       35,
-      53 + motion.bodyY,
+      53 + motion.bodyY - chestLift,
       45,
-      44 - motion.landing + motion.launch + motion.stretch * 1.4,
+      44 + chestLift - motion.landing + motion.launch,
     );
     final dressed = _dressedTorsoImage;
     if (dressed != null) {
@@ -361,8 +435,8 @@ class NewDinoSkin extends CharacterSkin {
       _part(canvas, 1, torsoRect);
       _drawDefaultCostume(
         canvas,
-        motion.bodyY,
-        -motion.landing + motion.launch + motion.stretch * 1.4,
+        motion.bodyY - chestLift,
+        chestLift - motion.landing + motion.launch,
       );
       canvas.restore();
     }
@@ -374,17 +448,12 @@ class NewDinoSkin extends CharacterSkin {
     canvas.translate(-58, -54);
     _part(canvas, 0, const Rect.fromLTWH(18, 1, 80, 64));
 
-    // Keep the head silhouette fixed while only the eyelid changes.
+    // Keep the head silhouette and cheek blush fixed while only the eyelid closes.
     final eyelid = math.max(_blinkMix, motion.yawn);
     if (eyelid > .001) {
       canvas.save();
-      canvas.clipRRect(
-        RRect.fromRectAndRadius(
-          const Rect.fromLTWH(53, 23, 25, 25),
-          const Radius.circular(10),
-        ),
-      );
-      _paint.color = Color.fromRGBO(255, 255, 255, eyelid);
+      canvas.clipPath(_eyelidClipPath);
+      _paint.color = Color.fromRGBO(255, 255, 255, (eyelid * 2.5).clamp(0.0, 1.0));
       _part(canvas, 7, const Rect.fromLTWH(18, 1, 80, 64));
       _paint.color = const Color(0xFFFFFFFF);
       canvas.restore();
@@ -400,7 +469,7 @@ class NewDinoSkin extends CharacterSkin {
     }
     canvas.restore();
     canvas.save();
-    canvas.translate(0, motion.bodyY);
+    canvas.translate(0, motion.bodyY - chestLift * .75);
     for (final item in cosmetics.where((i) => i.slot == CosmeticSlot.neck)) {
       canvas.save();
       canvas.translate(60, 63.6);
@@ -613,7 +682,7 @@ class NewDinoSkin extends CharacterSkin {
   void _drawStarterBandana(Canvas canvas) {
     if (cosmetics.any((c) => c.slot == CosmeticSlot.neck)) return;
     canvas.save();
-    canvas.translate(0, motion.bodyY);
+    canvas.translate(0, motion.bodyY - _chestLift * .75);
     canvas.drawPicture(_starterBandanaPic);
     canvas.restore();
   }
@@ -746,72 +815,107 @@ class NewDinoSkin extends CharacterSkin {
     return recorder.endRecording();
   }
 
+  void _drawMouthSkinCover(Canvas canvas, double mix) {
+    final coverImg = _mouthCoverImage;
+    if (coverImg != null) {
+      _expressionPaint
+        ..style = PaintingStyle.fill
+        ..shader = null
+        ..color = Color.fromRGBO(255, 255, 255, mix);
+      canvas.drawImageRect(
+        coverImg,
+        Rect.fromLTWH(0, 0, coverImg.width.toDouble(), coverImg.height.toDouble()),
+        _mouthPatchRect,
+        _expressionPaint,
+      );
+      _expressionPaint.color = const Color(0xFFFFFFFF);
+      return;
+    }
+    _expressionPaint
+      ..style = PaintingStyle.fill
+      ..shader = Gradient.linear(
+        const Offset(74, 46),
+        const Offset(76, 56),
+        [
+          Color.fromRGBO(255, 233, 23, mix),
+          Color.fromRGBO(255, 218, 15, mix),
+          Color.fromRGBO(251, 183, 10, mix),
+        ],
+        const [0.0, 0.5, 1.0],
+      );
+    canvas.drawOval(const Rect.fromLTWH(66.5, 46.5, 18.0, 9.2), _expressionPaint);
+    _expressionPaint.shader = null;
+  }
+
   void _expression(Canvas canvas) {
     if (motion.yawn > .01) {
-      // Replace the painted smile at its actual atlas location before opening
-      // the mouth; drawing an additional mouth would leave two expressions.
+      // Replace the painted smile at its exact atlas pixels with matched skin shading.
       final mix = (motion.yawn * 5).clamp(0.0, 1.0);
-      canvas.save();
-      canvas.drawOval(
-        const Rect.fromLTWH(63, 45, 28, 16),
-        Paint()
-          ..shader = Gradient.linear(
-            const Offset(66, 46),
-            const Offset(86, 58),
-            [
-              Color.fromRGBO(255, 220, 47, mix),
-              Color.fromRGBO(255, 209, 36, mix),
-            ],
-          ),
-      );
+      _drawMouthSkinCover(canvas, mix);
       final mouth = Rect.fromCenter(
-        center: const Offset(78, 52),
-        width: 9 * motion.yawn,
-        height: 15 * motion.yawn,
+        center: const Offset(76.2, 51.4),
+        width: 8.2 * motion.yawn,
+        height: 11.2 * motion.yawn,
       );
-      canvas.drawOval(mouth, Paint()..color = const Color(0xFF75391C));
+      _expressionPaint
+        ..shader = null
+        ..style = PaintingStyle.fill
+        ..color = const Color(0xFF75391C);
+      canvas.drawOval(mouth, _expressionPaint);
+      _expressionPaint.color = const Color(0xFFEA8B71);
       canvas.drawOval(
         Rect.fromCenter(
-          center: Offset(78, mouth.bottom - 2),
-          width: mouth.width * .65,
-          height: mouth.height * .25,
+          center: Offset(76.2, mouth.bottom - 1.6),
+          width: mouth.width * .62,
+          height: mouth.height * .26,
         ),
-        Paint()..color = const Color(0xFFEA8B71),
+        _expressionPaint,
       );
-      canvas.restore();
+      _expressionPaint
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.85
+        ..color = const Color(0xFF9C4E16);
+      canvas.drawOval(mouth, _expressionPaint);
+      _expressionPaint.style = PaintingStyle.fill;
       return;
     }
     if (motion.damage > .02) {
       final mix = (motion.damage * 4).clamp(0.0, 1.0);
-      canvas.drawOval(
-        const Rect.fromLTWH(63, 45, 28, 16),
-        Paint()
-          ..shader = Gradient.linear(
-            const Offset(66, 46),
-            const Offset(86, 58),
-            [
-              Color.fromRGBO(255, 220, 47, mix),
-              Color.fromRGBO(255, 209, 36, mix),
-            ],
-          ),
-      );
-      canvas.drawPath(
-        Path()
-          ..moveTo(73, 54)
-          ..quadraticBezierTo(78, 49, 83, 54),
-        Paint()
-          ..color = Color.fromRGBO(114, 65, 33, mix)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.4
-          ..strokeCap = StrokeCap.round,
+      _drawMouthSkinCover(canvas, mix);
+      _expressionPath
+        ..reset()
+        ..moveTo(70.5, 52.2)
+        ..quadraticBezierTo(76.0, 48.6, 82.0, 52.4);
+      _expressionPaint
+        ..shader = null
+        ..color = Color.fromRGBO(114, 65, 33, mix)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4
+        ..strokeCap = StrokeCap.round;
+      canvas.drawPath(_expressionPath, _expressionPaint);
+      _expressionPaint.style = PaintingStyle.fill;
+    }
+    final eyelid = math.max(_blinkMix, motion.yawn);
+    if (eyelid < 0.25) {
+      // Subtle lower-iris glint that harmonizes with the painted eye catchlight
+      _expressionPaint
+        ..shader = null
+        ..style = PaintingStyle.fill
+        ..color = const Color(0xCCFFFDF2);
+      canvas.drawCircle(
+        const Offset(67.6, 34.8),
+        1.25,
+        _expressionPaint,
       );
     }
+
     final state = motion.state;
     if ((state == DinoAnimationState.idle || state == DinoAnimationState.run) &&
         motion.power == DinoPowerState.none) {
       return;
     }
-    final brow = Paint()
+    _expressionPaint
+      ..shader = null
       ..color = const Color(0xFF724121)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.8
@@ -822,19 +926,19 @@ class NewDinoSkin extends CharacterSkin {
         motion.power == DinoPowerState.magnet ||
         motion.wag > .25 ||
         motion.bounce > .25;
-    canvas.drawPath(
-      Path()
-        ..moveTo(
-          57,
-          state == DinoAnimationState.damage
-              ? 20
-              : delighted
-              ? 22
-              : 24,
-        )
-        ..quadraticBezierTo(64, delighted ? 17 : 21, 71, 22),
-      brow,
-    );
+    _expressionPath
+      ..reset()
+      ..moveTo(
+        57,
+        state == DinoAnimationState.damage
+            ? 20
+            : delighted
+            ? 22
+            : 24,
+      )
+      ..quadraticBezierTo(64, delighted ? 17 : 21, 71, 22);
+    canvas.drawPath(_expressionPath, _expressionPaint);
+    _expressionPaint.style = PaintingStyle.fill;
   }
 
   @override

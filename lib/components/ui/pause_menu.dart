@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../../game/dino_game.dart';
+import '../../managers/audio_manager.dart';
 import 'adventure_panels.dart';
 import 'illustrated_menu.dart';
 import 'menu_chrome.dart';
@@ -18,7 +19,10 @@ class PauseMenu extends StatelessWidget {
       symbol: MenuSymbol.play,
       subtitle: 'Take a little breather.',
       stage: stage,
-      onClose: game.resumeGame,
+      onClose: () {
+        AudioManager.playButton();
+        game.resumeGame();
+      },
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 388),
@@ -76,7 +80,10 @@ class PauseMenu extends StatelessWidget {
                     label: 'Continue',
                     color: const Color(0xFF136C51),
                     prominent: true,
-                    onPressed: game.resumeGame,
+                    onPressed: () {
+                      AudioManager.playButton();
+                      game.resumeGame();
+                    },
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -87,7 +94,10 @@ class PauseMenu extends StatelessWidget {
                         symbol: MenuSymbol.settings,
                         label: 'Settings',
                         color: MenuPalette.slate,
-                        onPressed: () => game.overlays.add('SettingsDialog'),
+                        onPressed: () {
+                          AudioManager.playButton();
+                          game.overlays.add('SettingsDialog');
+                        },
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -96,7 +106,10 @@ class PauseMenu extends StatelessWidget {
                         symbol: MenuSymbol.home,
                         label: 'Main menu',
                         color: MenuPalette.terracotta,
-                        onPressed: game.exitToMenu,
+                        onPressed: () {
+                          AudioManager.playButton();
+                          game.exitToMenu();
+                        },
                       ),
                     ),
                   ],

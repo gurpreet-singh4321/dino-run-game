@@ -61,6 +61,8 @@ class MilestoneOverlay extends PositionComponent with HasGameReference<DinoGame>
   late final Paint _flashPaint;
   late final Paint _bannerBgPaint;
   late final Paint _bannerBorderPaint;
+  late final Paint _bannerShadowPaint;
+  late final Paint _bannerShimmerPaint;
   late final TextPaint _bannerTextPaint;
 
   @override
@@ -78,6 +80,16 @@ class MilestoneOverlay extends PositionComponent with HasGameReference<DinoGame>
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5
       ..color = const Color(0xFFFFD700);
+    _bannerShadowPaint = Paint();
+    _bannerShimmerPaint = Paint()
+      ..shader = LinearGradient(
+        colors: [
+          Colors.transparent,
+          Colors.white.withValues(alpha: 0.45),
+          Colors.transparent,
+        ],
+        stops: const [0.0, 0.5, 1.0],
+      ).createShader(const Rect.fromLTWH(-30, 0, 60, 1));
 
     _bannerTextPaint = TextPaint(
       style: const TextStyle(
@@ -86,8 +98,7 @@ class MilestoneOverlay extends PositionComponent with HasGameReference<DinoGame>
         fontWeight: FontWeight.w900,
         letterSpacing: 1.8,
         shadows: [
-          Shadow(color: Colors.black87, offset: Offset(1, 1), blurRadius: 3),
-          Shadow(color: Color(0xFFFFB300), offset: Offset(0, 0), blurRadius: 6),
+          Shadow(color: Colors.black87, offset: Offset(1, 1.5), blurRadius: 0),
         ],
       ),
     );
@@ -447,12 +458,11 @@ class MilestoneOverlay extends PositionComponent with HasGameReference<DinoGame>
     final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(14));
 
     canvas.save();
-    // Drop shadow
+    // Crisp soft-alpha drop shadow (zero Gaussian blur cost)
+    _bannerShadowPaint.color = Colors.black.withValues(alpha: 0.36 * alpha);
     canvas.drawRRect(
       rrect.shift(const Offset(0, 3)),
-      Paint()
-        ..color = Colors.black.withValues(alpha: 0.5 * alpha)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+      _bannerShadowPaint,
     );
 
     // Dark glassmorphic background
@@ -468,16 +478,8 @@ class MilestoneOverlay extends PositionComponent with HasGameReference<DinoGame>
       canvas.save();
       canvas.clipRRect(rrect);
       final shimmerX = rect.left + (rect.width * (_bannerShimmerProgress - 0.5) * 1.6);
-      final shimmerPaint = Paint()
-        ..shader = LinearGradient(
-          colors: [
-            Colors.transparent,
-            Colors.white.withValues(alpha: 0.45),
-            Colors.transparent,
-          ],
-          stops: const [0.0, 0.5, 1.0],
-        ).createShader(Rect.fromLTWH(shimmerX - 30, rect.top, 60, rect.height));
-      canvas.drawRect(rect, shimmerPaint);
+      canvas.translate(shimmerX, 0);
+      canvas.drawRect(rect.shift(Offset(-shimmerX, 0)), _bannerShimmerPaint);
       canvas.restore();
     }
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flame_audio/flame_audio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dino_run_epochs/managers/audio_manager.dart';
@@ -143,5 +144,106 @@ void main() {
       backend.calls.where((c) => c.contains('pixel_jump_1.mp3')).length,
       1,
     );
+  });
+
+  test('Revive stops game over loop (one_more_try.mp3) and starts gameplay music', () async {
+    final backend = _FakeBgmBackend();
+    AudioManager.backendFactory = () => backend;
+
+    // 1. Gameplay starts -> reaches pixel_jump.mp3
+    await AudioManager.playGameplayBgm();
+    backend.completeController.add(null);
+    await pumpEventQueue();
+    expect(AudioManager.currentTrackForTest, 'pixel_jump.mp3');
+
+    // 2. Player dies -> one_more_try.mp3 loops; 0.85s later gameOver() doesn't restart it
+    await AudioManager.playGameOverBgm();
+    await AudioManager.playGameOverBgm();
+    expect(AudioManager.currentTrackForTest, 'one_more_try.mp3');
+    expect(backend.state, PlayerState.playing);
+    expect(
+      backend.calls.where((c) => c.contains('one_more_try.mp3')).length,
+      1,
+    );
+
+    // 3. Player revives -> must stop one_more_try.mp3 and start gameplay sequence
+    await AudioManager.playGameplayBgm();
+    expect(AudioManager.currentTrackForTest, 'pixel_jump_1.mp3');
+    expect(backend.state, PlayerState.playing);
+    expect(backend.calls.where((c) => c == 'stop').length, 3);
+    final oneMoreIdx = backend.calls.lastIndexWhere((c) => c.contains('one_more_try.mp3'));
+    final lastStopIdx = backend.calls.lastIndexOf('stop');
+    final revivePlayIdx = backend.calls.lastIndexWhere((c) => c.contains('pixel_jump_1.mp3'));
+    expect(lastStopIdx, greaterThan(oneMoreIdx));
+    expect(revivePlayIdx, greaterThan(lastStopIdx));
+
+    // Gameplay loop completes intro into main gameplay loop as normal
+    backend.completeController.add(null);
+    await pumpEventQueue();
+    expect(AudioManager.currentTrackForTest, 'pixel_jump.mp3');
+  });
+
+  test('All SFX methods dispatch existing WAV files, debounce coin spam, and obey mute', () {
+    final played = <String>[];
+    AudioManager.sfxHandlerForTest = (file, vol) => played.add(file);
+
+    // Muted at 0.0 -> zero SFX dispatched
+    AudioManager.setVolume(0.0);
+    AudioManager.playButton();
+    AudioManager.playJump();
+    AudioManager.playCoin();
+    AudioManager.playHit();
+    expect(played, isEmpty);
+
+    // Active at 0.8 -> every crucial SFX dispatches its corresponding WAV file
+    AudioManager.setVolume(0.8);
+    AudioManager.playButton();
+    AudioManager.playJump();
+    AudioManager.playJump(doubleJump: true);
+    AudioManager.playLand();
+    AudioManager.playSpinDash();
+    AudioManager.playRollSlam();
+    AudioManager.playCoin();
+    AudioManager.playCoin(); // debounced within 45ms cooldown
+    AudioManager.playPowerup();
+    AudioManager.playRocketLaunch();
+    AudioManager.playSmash();
+    AudioManager.playShieldBreak();
+    AudioManager.playHit();
+    AudioManager.playNearMiss();
+    AudioManager.playSplashBlast();
+    AudioManager.playFrogHop();
+    AudioManager.playUpgrade();
+    AudioManager.playBiomeSting();
+    AudioManager.playMilestoneChime();
+    AudioManager.playGameOver();
+
+    const expected = [
+      'sfx_button.wav',
+      'sfx_jump.wav',
+      'sfx_double_jump.wav',
+      'sfx_land.wav',
+      'sfx_spin_dash.wav',
+      'sfx_roll_slam.wav',
+      'sfx_coin.wav',
+      'sfx_powerup.wav',
+      'sfx_rocket_launch.wav',
+      'sfx_smash.wav',
+      'sfx_shield_break.wav',
+      'sfx_hit.wav',
+      'sfx_near_miss.wav',
+      'sfx_splash_blast.wav',
+      'sfx_frog_hop.wav',
+      'sfx_upgrade.wav',
+      'biome_sting.wav',
+      'milestone_chime.wav',
+      'sfx_game_over.wav',
+    ];
+    expect(played, equals(expected));
+
+    // Verify every referenced SFX asset actually exists on disk
+    for (final file in expected) {
+      expect(File('assets/audio/$file').existsSync(), isTrue, reason: file);
+    }
   });
 }

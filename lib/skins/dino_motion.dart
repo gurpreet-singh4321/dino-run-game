@@ -99,7 +99,12 @@ class DinoMotion {
       yawn = follow(yawn, gesture(3.5, 2.0), 18, step);
       look = follow(look, gesture(8, 3) * math.sin((beat - 8) * 2), 14, step);
       wave = follow(wave, gesture(12, 3), 16, step);
-      wag = follow(wag, gesture(16, 2.2), 16, step);
+      wag = follow(
+        wag,
+        math.max(gesture(0.6, 2.2), gesture(16, 2.2)),
+        16,
+        step,
+      );
       stretch = follow(stretch, gesture(19, 2.8), 14, step);
       bounce = follow(bounce, doubleBeat(22.5, 2.4), 18, step);
       _landingAge += step;
@@ -152,15 +157,20 @@ class DinoMotion {
   }
 
   double get bodyY =>
-      math.sin(time * 2.4) * .65 * (1 - run) -
-      yawn * 1.8 -
-      stretch * 1.6 -
-      bounce * 2.4 +
+      math.sin(time * 3.2) * .45 * (1 - run) -
+      yawn * .8 -
+      stretch * .9 -
+      bounce * 1.2 +
       (1 + math.cos((phase - .08) * math.pi * 4)) * .7 * run +
       landing * 2.5 +
       damage * 2.4 * (1 - air);
   double get headY =>
-      bodyY + math.sin((phase - .10) * math.pi * 4) * .3 * run - stretch * .5;
+      bodyY -
+      (0.5 + 0.5 * math.sin(time * 3.2)) * 1.8 * (1 - run) +
+      math.sin((phase - .10) * math.pi * 4) * .3 * run -
+      yawn * 1.5 -
+      stretch * 1.8 -
+      bounce * 1.8;
 
   double footAngle(bool far) {
     final p = (phase + (far ? .5 : 0)) % 1;
@@ -168,25 +178,25 @@ class DinoMotion {
     // The toes follow the returning foot; the sole settles flat at contact.
     final swing = math.sin(math.pi * t);
     return .22 * swing * swing * math.sin(2 * math.pi * t) * run * (1 - air) +
-        air * (1 - fall) * .12 -
-        bounce * (far ? .08 : .12);
+        air * (1 - fall) * .12;
   }
 
   double get headAngle =>
-      math.sin(phase * math.pi * 2 - .45) * .022 * run -
+      math.sin(phase * math.pi * 2 - .45) * .022 * run +
+      math.sin(time * 2.4) * .075 * (1 - run) -
       air * .045 +
       fall * air * .06 +
       damage * .22 -
-      yawn * .12 +
-      look * .12 -
-      stretch * .18 +
-      wag * math.sin(idleTime * 9) * .08 -
-      bounce * .06;
+      yawn * .20 +
+      look * .22 -
+      stretch * .24 +
+      wag * math.sin(idleTime * 9) * .14 -
+      bounce * .10;
   double get tailAngle =>
       math.sin(phase * math.pi * 2 - .8) * .07 * run +
-      math.sin(time * 2) * .04 * (1 - run) +
-      wag * math.sin(idleTime * 16) * .28 +
-      stretch * .14 +
+      math.sin(time * 3.2) * .22 * (1 - run) +
+      wag * math.sin(idleTime * 16) * .42 +
+      stretch * .22 +
       air * .15 -
       damage * .18;
 
@@ -208,10 +218,7 @@ class DinoMotion {
   }
 
   Offset foot(bool far) {
-    final resting = Offset(
-      far ? 62 : 51,
-      113 - bounce * (far ? 1.8 : 2.6),
-    );
+    final resting = Offset(far ? 62 : 51, 113);
     final running = gaitFoot(phase + (far ? .5 : 0));
     final grounded = Offset.lerp(resting, running, run)!;
     final tucked = Offset(far ? 54 : 60, 106);

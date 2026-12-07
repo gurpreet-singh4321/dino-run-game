@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter_test/flutter_test.dart';
@@ -119,6 +120,107 @@ void main() {
         image.dispose();
         picture.dispose();
       }
+    },
+  );
+
+  test(
+    'Yawn and damage mouth cover blends seamlessly inside jawline without spillover',
+    () async {
+      await NewDinoSkin.preload();
+
+      Future<(ui.Image, List<int>)> capture(String mode) async {
+        final skin = NewDinoSkin();
+        if (mode == 'base') {
+          skin.advanceMotion(0.05, speed: 200, velocityY: 0, grounded: true);
+        } else if (mode == 'yawn') {
+          skin.motion.idleTime = 4.5;
+          skin.advanceMotion(1 / 120, speed: 0, velocityY: 0, grounded: true, idle: true);
+          skin.motion.yawn = 1.0;
+        } else if (mode == 'damage') {
+          skin.onDamage();
+          skin.advanceMotion(0.08, speed: 200, velocityY: 0, grounded: true);
+        } else if (mode == 'magnet') {
+          skin.setPowerState(magnet: true);
+          skin.advanceMotion(0.05, speed: 200, velocityY: 0, grounded: true);
+        }
+        final recorder = ui.PictureRecorder();
+        final canvas = ui.Canvas(recorder);
+        skin.renderCharacter(canvas, const ui.Size(200, 240), 0);
+        final pic = recorder.endRecording();
+        final img = await pic.toImage(200, 240);
+        pic.dispose();
+        final bytes = (await img.toByteData(format: ui.ImageByteFormat.rawRgba))!
+            .buffer
+            .asUint8List();
+        return (img, bytes);
+      }
+
+      final (baseImg, baseBytes) = await capture('base');
+      final (yawnImg, yawnBytes) = await capture('yawn');
+      final (dmgImg, dmgBytes) = await capture('damage');
+      final (magImg, magBytes) = await capture('magnet');
+
+      if (const bool.fromEnvironment('SAVE_DINO_CHECK')) {
+        final stripRec = ui.PictureRecorder();
+        final c = ui.Canvas(stripRec);
+        c.drawColor(const ui.Color(0xFFF6EAD1), ui.BlendMode.src);
+        c.drawImage(baseImg, const ui.Offset(0, 0), ui.Paint());
+        c.drawImage(yawnImg, const ui.Offset(200, 0), ui.Paint());
+        c.drawImage(dmgImg, const ui.Offset(400, 0), ui.Paint());
+        c.drawImage(magImg, const ui.Offset(600, 0), ui.Paint());
+        final p = stripRec.endRecording();
+        final outImg = await p.toImage(800, 240);
+        p.dispose();
+        final png = await outImg.toByteData(format: ui.ImageByteFormat.png);
+        outImg.dispose();
+        final outFile = File(
+          'C:/Users/gurpr/.gemini/antigravity/brain/d0869baf-7d74-4eb9-bc63-e951e3ec4d8b/scratch/dino_face_check.png',
+        );
+        await outFile.parent.create(recursive: true);
+        await outFile.writeAsBytes(png!.buffer.asUint8List());
+      }
+
+      // Just outside the chin/jaw at max head extents must stay transparent
+      // (verifying the mouth cover patch stays well inside the silhouette).
+      for (int py = 128; py < 142; py++) {
+        for (int px = 188; px < 198; px++) {
+          final baseA = baseBytes[(py * 200 + px) * 4 + 3];
+          if (baseA == 0) {
+            expect(
+              yawnBytes[(py * 200 + px) * 4 + 3],
+              lessThanOrEqualTo(5),
+              reason: 'yawn spilled opaque pixels outside chin at ($px,$py)',
+            );
+          }
+        }
+      }
+      // During damage (jaw rotates downward slightly), far-outer cheek/chin edge must remain clear.
+      for (int py = 136; py < 148; py++) {
+        for (int px = 188; px < 198; px++) {
+          expect(
+            dmgBytes[(py * 200 + px) * 4 + 3],
+            lessThanOrEqualTo(5),
+            reason: 'damage spilled opaque pixels outside chin at ($px,$py)',
+          );
+        }
+      }
+
+      // Magnet powerup must keep head silhouette height unchanged (no head swelling).
+      int headTopRow(List<int> rgba) {
+        for (int y = 0; y < 80; y++) {
+          for (int x = 30; x < 170; x++) {
+            if (rgba[(y * 200 + x) * 4 + 3] > 180) return y;
+          }
+        }
+        return -1;
+      }
+
+      expect(headTopRow(magBytes), equals(headTopRow(baseBytes)));
+
+      baseImg.dispose();
+      yawnImg.dispose();
+      dmgImg.dispose();
+      magImg.dispose();
     },
   );
 }

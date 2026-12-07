@@ -12,6 +12,7 @@ import 'package:flame/events.dart';
 
 import '../components/player.dart';
 import '../components/ground.dart';
+import '../components/foreground_atmosphere.dart';
 import '../components/particle.dart';
 import '../components/sky_background.dart';
 import '../components/ui/hud.dart';
@@ -157,6 +158,7 @@ class DinoGame extends FlameGame
         point.x <= size.x / 2 + 30 &&
         point.y >= 14 &&
         point.y <= 74) {
+      AudioManager.playButton();
       pauseGame();
       return true;
     }
@@ -194,6 +196,7 @@ class DinoGame extends FlameGame
     world.add(speedManager);
     world.add(inputManager);
     world.add(particlePool);
+    world.add(ForegroundAtmosphere());
     world.add(HighSpeedStreaks());
 
     // UI
@@ -475,6 +478,7 @@ class DinoGame extends FlameGame
       particlePool.emitJumpDust(footPos);
     }
     triggerShake(duration: 0.25, intensity: 5.0);
+    AudioManager.playLand();
     GameVibration.heavyImpact();
   }
 
@@ -681,6 +685,16 @@ class DinoGame extends FlameGame
     _handleInputEnd();
   }
 
+  final Vector2 _swipeDelta = Vector2.zero();
+  bool _swipeTriggered = false;
+
+  @override
+  void onPanStart(DragStartInfo info) {
+    super.onPanStart(info);
+    _swipeDelta.setZero();
+    _swipeTriggered = false;
+  }
+
   @override
   void onPanUpdate(DragUpdateInfo info) {
     if (state == GameState.spaceMode) {
@@ -693,6 +707,22 @@ class DinoGame extends FlameGame
         0,
         size.y - player.size.y * player.scale.y - 20,
       );
+      return;
+    }
+    if (state == GameState.playing && !_swipeTriggered) {
+      _swipeDelta.add(info.delta.global);
+      if (_swipeDelta.x > 34 && _swipeDelta.x.abs() > _swipeDelta.y.abs() * 1.15) {
+        _swipeTriggered = true;
+        player.spinDash();
+      } else if (_swipeDelta.y > 30 &&
+          _swipeDelta.y.abs() > _swipeDelta.x.abs() * 1.15) {
+        _swipeTriggered = true;
+        player.rollOrSlam();
+      } else if (_swipeDelta.y < -34 &&
+          _swipeDelta.y.abs() > _swipeDelta.x.abs() * 1.15) {
+        _swipeTriggered = true;
+        player.jump();
+      }
     }
   }
 
@@ -716,15 +746,24 @@ class DinoGame extends FlameGame
         _handleInputStart();
         return KeyEventResult.handled;
       }
-      if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+      if (event.logicalKey == LogicalKeyboardKey.arrowDown ||
+          event.logicalKey == LogicalKeyboardKey.keyS) {
+        if (state == GameState.playing) {
+          player.rollOrSlam();
+        }
         return KeyEventResult.handled;
       }
       if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
         player.movingLeft = true;
         return KeyEventResult.handled;
       }
-      if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-        player.movingRight = true;
+      if (event.logicalKey == LogicalKeyboardKey.arrowRight ||
+          event.logicalKey == LogicalKeyboardKey.keyD) {
+        if (state == GameState.playing) {
+          player.spinDash();
+        } else {
+          player.movingRight = true;
+        }
         return KeyEventResult.handled;
       }
     } else if (event is KeyUpEvent) {
