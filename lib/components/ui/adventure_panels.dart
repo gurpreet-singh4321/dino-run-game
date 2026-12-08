@@ -392,7 +392,10 @@ class _AdventureWardrobeState extends State<AdventureWardrobe> {
       title: 'Workshop', subtitle: 'Try it on. Make it yours.', accent: MenuPalette.terracotta,
       symbol: MenuSymbol.wardrobe, stage: widget.game.biomeManager.currentStage, coins: wallet.coins,
       child: LayoutBuilder(builder: (context, bounds) {
-        final compact = bounds.maxHeight < 300 || bounds.maxWidth < 660;
+        final portrait =
+            bounds.maxHeight > bounds.maxWidth && bounds.maxWidth < 620;
+        final compact =
+            !portrait && (bounds.maxHeight < 300 || bounds.maxWidth < 660);
         final stage = widget.game.biomeManager.currentStage;
         final previewArt = Expanded(child: LayoutBuilder(builder: (context, box) {
           final padBottom = compact ? 10.0 : 18.0;
@@ -562,6 +565,15 @@ class _AdventureWardrobeState extends State<AdventureWardrobe> {
           SizedBox(height: compact ? 5 : 8),
           SizedBox(height: compact ? 44 : 48, child: action),
         ]));
+        if (portrait) {
+          return Column(
+            children: [
+              previewCol,
+              const SizedBox(height: 10),
+              catalogCol,
+            ],
+          );
+        }
         return Row(children: [previewCol, SizedBox(width: compact ? 10 : 14), catalogCol]);
       }),
     );

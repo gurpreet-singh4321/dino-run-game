@@ -149,8 +149,11 @@ class MinimalHome extends StatelessWidget {
                   final padBottom = portrait
                       ? 8.0
                       : (short ? 10.0 : (box.maxHeight > 440 ? 36.0 : 14.0));
-                  final height = (box.maxHeight - padBottom).clamp(
-                    60.0,
+                  final maxDinoH = (box.maxHeight - padBottom) < 0
+                      ? 0.0
+                      : (box.maxHeight - padBottom);
+                  final height = maxDinoH.clamp(
+                    0.0,
                     portrait ? 310.0 : 336.0,
                   );
                   final width = height * .86;
@@ -273,11 +276,15 @@ class MinimalHome extends StatelessWidget {
                     tools,
                   ]),
                   SizedBox(height: phoneLandscape ? 4 : 8),
-                  Expanded(child: portrait ? Column(children: [
-                    Expanded(child: dino),
-                    const SizedBox(height: 12),
-                    SizedBox(height: 252, child: destination),
-                  ]) : Row(children: [
+                  Expanded(child: portrait ? LayoutBuilder(builder: (_, stage) {
+                    final destHeight = (stage.maxHeight * 0.44).clamp(0.0, 260.0);
+                    final gap = stage.maxHeight < 260 ? 6.0 : 12.0;
+                    return Column(children: [
+                      Expanded(child: dino),
+                      SizedBox(height: gap),
+                      SizedBox(height: destHeight, child: destination),
+                    ]);
+                  }) : Row(children: [
                     Expanded(flex: narrowLandscapeRatio ? 9 : 5, child: dino),
                     SizedBox(width: phoneLandscape ? 12 : 20),
                     Expanded(flex: narrowLandscapeRatio ? 11 : 5, child: destination),

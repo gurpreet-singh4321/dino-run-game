@@ -728,6 +728,35 @@ class SpawnManager extends Component with HasGameReference<DinoGame> {
     platformTimer = 2.8;
   }
 
+  /// Keeps active ground entities, platforms, blocks, and pickups aligned
+  /// when the screen rotates or resizes vertically mid-run.
+  void shiftVertical(double deltaY, {bool spaceMode = false}) {
+    if (spaceMode) {
+      final minY = 20.0;
+      final maxY = math.max(minY, game.size.y - 36.0);
+      for (final c in _coins) {
+        c.position.y = c.position.y.clamp(minY, maxY);
+      }
+      for (final m in _meteors) {
+        m.position.y = m.position.y.clamp(minY, maxY);
+      }
+      return;
+    }
+    if (deltaY.abs() < 0.01) return;
+    for (final h in _groundHazards) {
+      h.position.y += deltaY;
+    }
+    for (final p in _platforms) {
+      p.position.y += deltaY;
+    }
+    for (final q in _questionBlocks) {
+      q.position.y += deltaY;
+    }
+    for (final c in _coins) {
+      c.position.y += deltaY;
+    }
+  }
+
   void clearMeteors() {
     for (final m in _meteors) {
       m.removeFromParent();

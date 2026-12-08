@@ -215,6 +215,32 @@ class DinoGame extends FlameGame
   }
 
   @override
+  void onGameResize(Vector2 size) {
+    final ready =
+        isLoaded &&
+        ground.isMounted &&
+        player.isMounted &&
+        spawnManager.isMounted &&
+        this.size.y > 0;
+    final prevGroundY = ready ? ground.groundY : 0.0;
+    super.onGameResize(size);
+    if (!ready) return;
+    final deltaY = ground.groundY - prevGroundY;
+    if (state == GameState.menu) {
+      player.position.y = ground.groundY - player.size.y * player.scale.y;
+    } else if (state == GameState.spaceMode) {
+      player.position.y = player.position.y.clamp(
+        20.0,
+        math.max(20.0, this.size.y - player.size.y * player.scale.y - 25.0),
+      );
+      spawnManager.shiftVertical(deltaY, spaceMode: true);
+    } else if (deltaY.abs() > 0.01) {
+      player.position.y += deltaY;
+      spawnManager.shiftVertical(deltaY);
+    }
+  }
+
+  @override
   void onRemove() {
     unawaited(coinManager.forceSave());
     WidgetsBinding.instance.removeObserver(this);

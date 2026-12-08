@@ -1,7 +1,6 @@
 import 'dart:ui' show PointerDeviceKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:flame/flame.dart';
 import 'managers/coin_manager.dart';
 import 'managers/settings_manager.dart';
@@ -10,13 +9,9 @@ import 'components/ui/adventure_theme.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Browser viewport stays stable; native devices enter landscape once.
+  // Browser viewport stays stable; native devices stay fullscreen without orientation locks.
   if (!kIsWeb) {
     await Flame.device.fullScreen();
-    await SystemChrome.setPreferredOrientations([
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
-    ]);
   }
 
   final coinManager = CoinManager();
